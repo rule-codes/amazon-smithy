@@ -46,7 +46,17 @@ The description states the protocol the service uses in `x-protocol`.
 - `awsQuery`: every operation is a POST to `/` with a form that holds `Action` and `Version`, and a reply in XML. The description gives each the address `/?Action=<operation>&Version=<version>`, and the client a call by the operation's name.
 - `ec2Query` and `rpcv2Cbor`: not read; each operation is named with its protocol.
 
-An operation with an event stream is named and left out. A member of a reply that stands in a header is a header of the reply, and one that is its status gives the reply the range `2XX` beside its own status, so that a generated client gives both. A member that stands in Content-Type is named and left out.
+An operation with an event stream is named and left out. A member of a reply that stands in a header is a header of the reply, and one that is its status gives the reply the range `2XX` beside its own status, so that a generated client gives both. A member that stands in Content-Type is a header of a reply whose body is bytes or absent, and the description gives such a body the type `*/*`; where the protocol already says the type, the member is named and left out.
+
+## Addresses
+
+A model states its service's addresses as rules (`smithy.rules#endpointRuleSet`). The reader works them out for the partition `aws` with the region left open, and writes each as a server with a name in `x-name`, from which `rule-codes/openapi` writes a function: `Amazon.STS.origin(region: "eu-west-1")`.
+
+- `origin`, `dualStackOrigin`, `fipsOrigin` and `fipsDualStackOrigin`, where the rules give them.
+- One of each for a parameter of the request that the rules put in the host, such as `bucketOrigin(bucket:region:)` of S3. The addresses of the operations are unchanged: S3's still hold the bucket in the path.
+- `x-signing-region` states the region a request is signed for where it is not the one asked, as for IAM.
+
+Addresses of the other partitions (China, GovCloud's own, the isolated regions), of access points and of accounts are not written. A model without rules gets one address from its `endpointPrefix`.
 
 ## Interface
 

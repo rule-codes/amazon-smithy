@@ -28,6 +28,8 @@
 
             private var bound: Set<Amazon.Smithy.ID> = []
 
+            private var servers: [IETF.RFC.`8259`.Value] = []
+
             private(set) var read: [String] = []
 
             private(set) var unread: [Amazon.Smithy.Reading.Unread] = []
@@ -52,7 +54,18 @@
             self.markup = chosen == .restXML || chosen == .query ? Amazon.Smithy.Markup(model, traits) : nil
         }
 
+        private mutating func locate() {
+            do throws(Amazon.Smithy.Rules.Unknown) {
+                if let rules = Amazon.Smithy.Rules(traits) { servers = try Amazon.Smithy.Origins(rules).servers }
+            } catch {
+                omitted.append("endpointRuleSet (function \(error.function))")
+            }
+            guard servers.isEmpty, let prefix = traits["aws.api#service"]?["endpointPrefix"]?.string else { return }
+            servers = [Amazon.Smithy.Origins.server("https://\(prefix).{region}.amazonaws.com", "origin")]
+        }
+
         mutating func write() throws(Amazon.Smithy.Reading.Error) {
+            locate()
             for id in try operations() {
                 let shape = try shape(id, at: "\(self.id)")
                 guard case .operation(let operation) = shape.kind else { throw .model(.unexpected(at: "\(id)")) }
@@ -119,14 +132,7 @@
             var root = Object()
             root["openapi"] = "3.1.0"
             root["info"] = .object(info)
-            if let prefix = traits["aws.api#service"]?["endpointPrefix"]?.string {
-                root["servers"] = [
-                    [
-                        "url": .string("https://\(prefix).{region}.amazonaws.com"),
-                        "variables": ["region": ["default": "us-east-1"]],
-                    ]
-                ]
-            }
+            if !servers.isEmpty { root["servers"] = .array(.init(servers)) }
             root["paths"] = .object(paths)
             if let signing = traits["aws.auth#sigv4"]?["name"] {
                 components["securitySchemes"] = [
@@ -318,21 +324,31 @@
             var payload: Amazon.Smithy.Member?
             var headers = Object()
             var statuses = ["\(status)"]
+            var typing: (name: String, member: Amazon.Smithy.Member)?
             for member in output {
                 switch Amazon.Smithy.Binding(member) {
                 case .payload: payload = member
 
-                case .header(let name) where name.lowercased() == "content-type":
-                    omitted.append("\(id.name).\(member.name) (header \(name))")
-
+                case .header(let name) where name.lowercased() == "content-type": typing = (name, member)
                 case .header(let name): headers[name] = .object(try header(member, at: id))
                 case .prefix(let name): headers[name + "*"] = .object(try header(member, at: id))
                 case .status: statuses.append("2XX")
                 case .body, .label, .query, .fields: rest.append(member)
                 }
             }
+            let isBytes = try payload.map { payload throws(Amazon.Smithy.Reading.Error) in
+                if case .simple(.blob) = try shape(payload.target, at: "\(id)").kind { true } else { false }
+            }
+            if let typing {
+                if isBytes ?? rest.isEmpty {
+                    headers[typing.name] = .object(try header(typing.member, at: id))
+                } else {
+                    omitted.append("\(id.name).\(typing.member.name) (header \(typing.name))")
+                }
+            }
             if let payload {
-                let content = try content(payload, at: id, typed: false).first
+                var content = try content(payload, at: id, typed: false).first
+                if typing != nil, isBytes == true { content?.type = "*/*" }
                 return Self.responses(statuses, content, headers)
             }
             guard !rest.isEmpty else { return Self.responses(statuses, nil, headers) }

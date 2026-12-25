@@ -11,13 +11,15 @@
         static func reading(
             _ protocols: [String],
             _ operations: [String],
-            _ shapes: Value
+            _ shapes: Value,
+            rules: Value? = nil
         ) throws -> Amazon.Smithy.Reading {
             var traits = IETF.RFC.`8259`.Object()
             for name in protocols { traits[name] = [:] }
             traits["aws.api#service"] = ["sdkId": "Shop", "endpointPrefix": "shop"]
             traits["aws.auth#sigv4"] = ["name": "shopping"]
             traits["smithy.api#xmlNamespace"] = ["uri": "http://shop.example/doc/"]
+            if let rules { traits["smithy.rules#endpointRuleSet"] = rules }
             var all = shapes.object ?? IETF.RFC.`8259`.Object()
             all["shop#Shop_2026"] = [
                 "type": "service", "version": "2026-01-01", "traits": .object(traits),
@@ -63,7 +65,7 @@
 
             let (operations, text) = try Self.text(reading)
             #expect(operations["POST /#X-Amz-Target=Shop_2026.GetItem"] == "getItem(_:)")
-            #expect(text.contains("public func getItem(key: [String: Shop.Attribute], limit: Int64? = nil)"))
+            #expect(text.contains("public func getItem(key: [String: Shop.Attribute], limit: Int32? = nil)"))
             #expect(text.contains("public func describeLimits() async throws(Shop.Failure) {"))
             #expect(text.contains(#"(.init(unchecked: "X-Amz-Target"), .init(unchecked: "Shop_2026.GetItem"))"#))
             #expect(text.contains(#"type: "application", subtype: "x-amz-json-\#(version)")"#))
@@ -137,7 +139,7 @@
         }
 
         @Test
-        func `a reply's status and headers are read, and its media type is named`() throws {
+        func `a reply's status and headers are read, its media type among them`() throws {
             let reading = try Self.reading(
                 ["aws.protocols#restJson1"],
                 ["Invoke"],
@@ -159,15 +161,114 @@
                     "shop#Texts": ["type": "map", "key": ["target": "smithy.api#String"], "value": ["target": "smithy.api#String"]],
                 ]
             )
-            #expect(reading.omitted == ["Invoke.Kind (header Content-Type)"])
+            #expect(reading.omitted.isEmpty)
             let responses = reading.document.value["paths"]?["/invoke"]?["post"]?["responses"]
+            #expect(responses?["200"]?["content"]?["*/*"]?["schema"]?["format"] == "binary")
             #expect(responses?["200"]?["headers"]?["X-Error"]?["schema"]?["type"] == "string")
             #expect(responses?["200"] == responses?["2XX"])
             let text = try Self.text(reading).text
             #expect(text.contains("public func create() async throws(Shop.Failure) -> [Byte]"))
             #expect(text.contains("-> HTTP.Reply.Message<Shop.API.Invoke.Reply.CreateHeaders, [Byte]>"))
             #expect(text.contains("public var xError: String?"))
+            #expect(text.contains("public var contentType: String?"))
             #expect(text.contains("public var xMeta: [String: String]"))
+        }
+
+        @Test(arguments: [("HEAD", nil as String?), ("GET", "smithy.api#String"), ("GET", "shop#Texts")])
+        func `a reply without bytes keeps its media type only where it has no body`(method: String, body: String?) throws {
+            var members: IETF.RFC.`8259`.Object = .init([
+                (key: "Kind", value: ["target": "smithy.api#String", "traits": ["smithy.api#httpHeader": "Content-Type"]])
+            ])
+            if let body { members["Body"] = ["target": .string(body), "traits": ["smithy.api#httpPayload": [:]]] }
+            let reading = try Self.reading(
+                ["aws.protocols#restJson1"],
+                ["Look"],
+                [
+                    "shop#Look": [
+                        "type": "operation", "output": ["target": "shop#LookOutput"],
+                        "traits": ["smithy.api#http": ["method": .string(method), "uri": "/look", "code": 200]],
+                    ],
+                    "shop#LookOutput": ["type": "structure", "members": .object(members)],
+                    "shop#Texts": ["type": "map", "key": ["target": "smithy.api#String"], "value": ["target": "smithy.api#String"]],
+                ]
+            )
+            #expect(reading.omitted == (body == nil ? [] : ["Look.Kind (header Content-Type)"]))
+            #expect(try Self.text(reading).text.contains("public var contentType: String?") == (body == nil))
+        }
+
+        static let rules: Value = [
+            "version": "1.0",
+            "parameters": [
+                "Region": ["builtIn": "AWS::Region", "type": "string"],
+                "UseDualStack": ["builtIn": "AWS::UseDualStack", "type": "boolean", "default": false],
+                "UseFIPS": ["builtIn": "AWS::UseFIPS", "type": "boolean", "default": false],
+                "Endpoint": ["builtIn": "SDK::Endpoint", "type": "string"],
+                "Shelf": ["type": "string"], "Key": ["type": "string"],
+            ],
+            "rules": [
+                ["conditions": [["fn": "isSet", "argv": [["ref": "Endpoint"]]]], "endpoint": ["url": ["ref": "Endpoint"]], "type": "endpoint"],
+                [
+                    "conditions": [["fn": "aws.partition", "argv": [["ref": "Region"]], "assign": "Partition"]], "type": "tree",
+                    "rules": [
+                        ["conditions": [["fn": "booleanEquals", "argv": [["ref": "UseFIPS"], true]]], "error": "no FIPS", "type": "error"],
+                        [
+                            "conditions": [
+                                ["fn": "isSet", "argv": [["ref": "Shelf"]]],
+                                ["fn": "substring", "argv": [["ref": "Shelf"], 0, 6, true], "assign": "Suffix"],
+                            ],
+                            "endpoint": ["url": "https://never.example"], "type": "endpoint",
+                        ],
+                        [
+                            "conditions": [["fn": "isValidHostLabel", "argv": [["ref": "Shelf"], false]]],
+                            "endpoint": ["url": "https://{Shelf}.shop.{Region}.{Partition#dnsSuffix}"], "type": "endpoint",
+                        ],
+                        [
+                            "conditions": [
+                                [
+                                    "fn": "booleanEquals",
+                                    "argv": [true, ["fn": "getAttr", "argv": [["ref": "Partition"], "supportsDualStack"]]],
+                                ],
+                                ["fn": "booleanEquals", "argv": [["ref": "UseDualStack"], true]],
+                            ],
+                            "endpoint": ["url": "https://shop.{Region}.{Partition#dualStackDnsSuffix}"], "type": "endpoint",
+                        ],
+                        [
+                            "conditions": [],
+                            "endpoint": [
+                                "url": "https://shop.{Partition#dnsSuffix}",
+                                "properties": ["authSchemes": [["name": "sigv4", "signingRegion": "{Partition#implicitGlobalRegion}"]]],
+                            ],
+                            "type": "endpoint",
+                        ],
+                    ],
+                ],
+            ],
+        ]
+
+        @Test
+        func `the addresses the rules of a model give are named functions, with what stays open as arguments`() throws {
+            let reading = try Self.reading(["aws.protocols#awsJson1_0"], ["GetItem"], Self.calls, rules: Self.rules)
+            #expect(reading.omitted.isEmpty)
+            let servers = reading.document.value["servers"]?.array.map { Array($0) } ?? []
+            #expect(
+                servers.map { "\($0["x-name"]?.string ?? "") \($0["url"]?.string ?? "")" } == [
+                    "origin https://shop.amazonaws.com", "dualStackOrigin https://shop.{region}.api.aws",
+                    "shelfOrigin https://{shelf}.shop.{region}.amazonaws.com", "shelfDualStackOrigin https://{shelf}.shop.{region}.amazonaws.com",
+                ]
+            )
+            #expect(servers.first?["x-signing-region"] == "us-east-1" && servers.last?["x-signing-region"] == nil)
+            let text = try OpenAPI.Generator(reading.document, profile: .init(namespace: "Shop")).output().types.map(\.element).joined()
+            #expect(text.contains("public static func origin() -> String {"))
+            #expect(text.contains(#"public static func shelfOrigin(shelf: String, region: String = "us-east-1") -> String {"#))
+            #expect(text.contains(#""https://\(shelf).shop.\(region).amazonaws.com""#))
+        }
+
+        @Test
+        func `rules with a function the reader does not know are named, and the prefix gives the address`() throws {
+            let rules: Value = ["rules": [["conditions": [["fn": "aws.guess", "argv": []]], "endpoint": ["url": "https://x"], "type": "endpoint"]]]
+            let reading = try Self.reading(["aws.protocols#awsJson1_0"], ["GetItem"], Self.calls, rules: rules)
+            #expect(reading.omitted == ["endpointRuleSet (function aws.guess)"])
+            #expect(reading.document.value["servers"]?.array?.first?["url"] == "https://shop.{region}.amazonaws.com")
         }
 
         static func schema(_ reading: Amazon.Smithy.Reading, _ name: String) -> Value? {
