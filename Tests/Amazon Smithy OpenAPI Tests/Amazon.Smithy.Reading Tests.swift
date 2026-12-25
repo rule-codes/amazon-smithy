@@ -17,6 +17,7 @@
             for name in protocols { traits[name] = [:] }
             traits["aws.api#service"] = ["sdkId": "Shop", "endpointPrefix": "shop"]
             traits["aws.auth#sigv4"] = ["name": "shopping"]
+            traits["smithy.api#xmlNamespace"] = ["uri": "http://shop.example/doc/"]
             var all = shapes.object ?? IETF.RFC.`8259`.Object()
             all["shop#Shop_2026"] = [
                 "type": "service", "version": "2026-01-01", "traits": .object(traits),
@@ -210,14 +211,110 @@
             #expect(reading.unread == [.init("Tail", .stream(member: "events"))])
         }
 
+        static let grants: Value = [
+            "shop#PutGrant": [
+                "type": "operation", "input": ["target": "shop#PutGrantInput"],
+                "traits": ["smithy.api#http": ["method": "PUT", "uri": "/{Bucket}?grant", "code": 200]],
+            ],
+            "shop#GetGrant": [
+                "type": "operation", "input": ["target": "shop#GetGrantInput"], "output": ["target": "shop#Grant"],
+                "traits": ["smithy.api#http": ["method": "GET", "uri": "/{Bucket}?grant&x-id=GetGrant", "code": 200]],
+            ],
+            "shop#GetPlace": [
+                "type": "operation", "input": ["target": "shop#GetGrantInput"], "output": ["target": "shop#GetPlaceOutput"],
+                "traits": [
+                    "smithy.api#http": ["method": "GET", "uri": "/{Bucket}?place", "code": 200],
+                    "aws.customizations#s3UnwrappedXmlOutput": [:],
+                ],
+            ],
+            "shop#GetPlaceOutput": ["type": "structure", "members": ["Place": ["target": "shop#Place"]]],
+            "shop#Place": ["type": "enum", "members": ["EU": ["target": "smithy.api#Unit"], "US": ["target": "smithy.api#Unit"]]],
+            "shop#GetGrantInput": [
+                "type": "structure",
+                "members": ["Bucket": ["target": "smithy.api#String", "traits": ["smithy.api#httpLabel": [:], "smithy.api#required": [:]]]],
+            ],
+            "shop#PutGrantInput": [
+                "type": "structure",
+                "members": [
+                    "Bucket": ["target": "smithy.api#String", "traits": ["smithy.api#httpLabel": [:], "smithy.api#required": [:]]],
+                    "Grant": ["target": "shop#Grant", "traits": ["smithy.api#httpPayload": [:], "smithy.api#xmlName": "GrantBody"]],
+                ],
+            ],
+            "shop#Grant": [
+                "type": "structure", "traits": ["smithy.api#xmlName": "GrantResult"],
+                "members": [
+                    "Grantee": [
+                        "target": "shop#Grantee",
+                        "traits": ["smithy.api#xmlNamespace": ["uri": "http://www.w3.org/2001/XMLSchema-instance", "prefix": "xsi"]],
+                    ],
+                    "Tags": ["target": "shop#Tags", "traits": ["smithy.api#xmlName": "TagSet"]],
+                    "Parts": ["target": "shop#Tags", "traits": ["smithy.api#xmlFlattened": [:], "smithy.api#xmlName": "Part"]],
+                    "Labels": ["target": "shop#Labels"],
+                    "At": ["target": "smithy.api#Timestamp"],
+                ],
+            ],
+            "shop#Grantee": [
+                "type": "structure",
+                "members": ["Type": ["target": "smithy.api#String", "traits": ["smithy.api#xmlAttribute": [:], "smithy.api#xmlName": "xsi:type"]]],
+            ],
+            "shop#Tags": ["type": "list", "member": ["target": "smithy.api#String", "traits": ["smithy.api#xmlName": "Tag"]]],
+            "shop#Labels": ["type": "map", "key": ["target": "smithy.api#String"], "value": ["target": "smithy.api#String"]],
+        ]
+
+        @Test
+        func `an operation of the XML protocol states its names, its attribute and its lists`() throws {
+            let reading = try Self.reading(["aws.protocols#restXml"], ["PutGrant", "GetGrant", "GetPlace"], Self.grants)
+            #expect(reading.unread.isEmpty)
+            let properties = Self.schema(reading, "Grant")?["properties"]
+            #expect(properties?["Tags"]?["xml"] == ["name": "TagSet"])
+            #expect(properties?["Parts"]?["items"]?["xml"] == ["name": "Part"])
+            #expect(properties?["At"]?["format"] == "date-time")
+            #expect(Self.schema(reading, "Tags")?["xml"] == ["wrapped": true])
+            #expect(Self.schema(reading, "Tags")?["items"]?["xml"] == ["name": "Tag"])
+            #expect(
+                Self.schema(reading, "Grantee")?["properties"]?["Type"]?["xml"]
+                    == ["name": "type", "prefix": "xsi", "namespace": "http://www.w3.org/2001/XMLSchema-instance", "attribute": true]
+            )
+
+            let (operations, text) = try Self.text(reading)
+            #expect(operations["GET /{bucket}?grant&x-id=GetGrant"] == "getGrant(bucket:)")
+            #expect(operations["PUT /{bucket}?grant"] == "replaceGrant(bucket:_:)")
+            #expect(text.contains(#"as: XML.Tag("GrantBody", namespace: "http://shop.example/doc/")"#))
+            #expect(text.contains(#"as: XML.Tag("GrantResult", namespace: "http://shop.example/doc/")"#))
+            #expect(text.contains(#"as: XML.Tag("Place", namespace: "http://shop.example/doc/")"#))
+            #expect(text.contains(#"XML.Member("TagSet", XML.Coder.list("Tag", String.markup))"#))
+            #expect(text.contains(#"XML.Member(each: "Part", String.markup)"#))
+            #expect(text.contains(#"XML.Coder.entries("entry", key: "key", value: "value", String.markup)"#))
+        }
+
+        @Test
+        func `an operation of the Query protocol is a form that names it, and its reply stands in its result`() throws {
+            var shapes = Self.calls.object ?? IETF.RFC.`8259`.Object()
+            shapes["shop#ListTags"] = ["type": "operation", "input": ["target": "shop#ListTagsInput"], "output": ["target": "shop#ListTagsOutput"]]
+            shapes["shop#ListTagsInput"] = ["type": "structure", "members": ["Names": ["target": "shop#Names"]]]
+            shapes["shop#ListTagsOutput"] = ["type": "structure", "members": ["Names": ["target": "shop#Names"]]]
+            shapes["shop#Names"] = ["type": "list", "member": ["target": "smithy.api#String"]]
+            let reading = try Self.reading(["aws.protocols#awsQuery"], ["ListTags", "DescribeLimits"], .object(shapes))
+            #expect(reading.unread.isEmpty)
+
+            let (operations, text) = try Self.text(reading)
+            #expect(operations["POST /?Action=ListTags&Version=2026-01-01"] == "listTags(_:)")
+            #expect(text.contains(#"in: .dotted"#))
+            #expect(text.contains(#"marks: ["Action": "ListTags", "Version": "2026-01-01"]"#))
+            #expect(text.contains(#"Form.Member("Names", Form.Optional(Form.Numbered(String.fields, under: "member")))"#))
+            #expect(text.contains(#"as: "ListTagsResult""#))
+            #expect(text.contains(#"within: XML.Tag("ListTagsResponse", namespace: "http://shop.example/doc/")"#))
+            #expect(text.contains("public func describeLimits() async throws(Shop.Failure) {"))
+        }
+
         @Test
         func `every operation of a protocol without a reader is named with it`() throws {
-            let reading = try Self.reading(["aws.protocols#awsQuery"], ["GetItem", "DescribeLimits"], Self.calls)
+            let reading = try Self.reading(["aws.protocols#ec2Query"], ["GetItem", "DescribeLimits"], Self.calls)
             #expect(reading.operations.isEmpty)
             #expect(reading.protocol == nil)
             #expect(
                 reading.unread.map(\.description) == [
-                    "DescribeLimits: no reader for aws.protocols#awsQuery", "GetItem: no reader for aws.protocols#awsQuery",
+                    "DescribeLimits: no reader for aws.protocols#ec2Query", "GetItem: no reader for aws.protocols#ec2Query",
                 ]
             )
         }

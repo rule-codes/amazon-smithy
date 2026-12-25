@@ -16,6 +16,8 @@
 
             let `protocol`: Amazon.Smithy.`Protocol`?
 
+            private let markup: Amazon.Smithy.Markup?
+
             private var paths = IETF.RFC.`8259`.Object()
 
             private var schemas = IETF.RFC.`8259`.Object()
@@ -38,14 +40,16 @@
 
         typealias Object = IETF.RFC.`8259`.Object
 
-        private static let written: [Amazon.Smithy.`Protocol`] = [.restJSON, .json10, .json11]
+        private static let written: [Amazon.Smithy.`Protocol`] = [.restJSON, .json10, .json11, .restXML, .query]
 
         init(model: Amazon.Smithy.Document, id: Amazon.Smithy.ID, service: Amazon.Smithy.Service, traits: Amazon.Smithy.Traits) {
             self.model = model
             self.id = id
             self.service = service
             self.traits = traits
-            self.protocol = Self.written.first { traits.has("\($0)") }
+            let chosen = Self.written.first { traits.has("\($0)") }
+            self.protocol = chosen
+            self.markup = chosen == .restXML || chosen == .query ? Amazon.Smithy.Markup(model, traits) : nil
         }
 
         mutating func write() throws(Amazon.Smithy.Reading.Error) {
@@ -60,10 +64,10 @@
                     unread.append(.init(id.name, .stream(member: member)))
                     continue
                 }
-                if `protocol` == .restJSON {
-                    try rest(id, operation, shape.traits)
-                } else {
-                    try call(id, operation, shape.traits, as: `protocol` == .json10 ? "1.0" : "1.1")
+                switch `protocol` {
+                case .restJSON, .restXML: try rest(id, operation, shape.traits)
+                case .query: try ask(id, operation, shape.traits)
+                default: try call(id, operation, shape.traits, as: `protocol` == .json10 ? "1.0" : "1.1")
                 }
                 read.append(id.name)
             }
@@ -158,6 +162,40 @@
             let output = try members(operation.output, of: id).isEmpty ? nil : try reference(operation.output, at: "\(id)")
             written["responses"] = .object(Self.responses(["200"], output.map { (type, $0) }))
             try put(written, "post", at: "/#X-Amz-Target=\(target)")
+        }
+
+        private mutating func ask(
+            _ id: Amazon.Smithy.ID,
+            _ operation: Amazon.Smithy.Operation,
+            _ traits: Amazon.Smithy.Traits
+        ) throws(Amazon.Smithy.Reading.Error) {
+            var written = try head(id, operation, traits)
+            let marks = [("Action", id.name), ("Version", service.version)]
+            let asked = try structure(try members(operation.input, of: id), of: operation.input)
+            var properties = Object()
+            var required: [IETF.RFC.`8259`.Value] = []
+            for (name, value) in marks {
+                properties[name] = ["type": "string", "const": .string(value)]
+                required.append(.string(name))
+            }
+            for member in asked["properties"]?.object ?? Object() { properties[member.key] = member.value }
+            for name in asked["required"]?.array ?? [] { required.append(name) }
+            var form = Object()
+            form["type"] = "object"
+            form["properties"] = .object(properties)
+            form["required"] = .array(.init(required))
+            written["requestBody"] = [
+                "required": true,
+                "content": ["application/x-www-form-urlencoded": ["schema": .object(form), "x-style": "dotted"]],
+            ]
+            var reply: (String, Object)?
+            if try !members(operation.output, of: id).isEmpty {
+                var schema = try reference(operation.output, at: "\(id)")
+                if let markup { schema["xml"] = .object(markup.root("\(id.name)Result", within: "\(id.name)Response")) }
+                reply = ("text/xml", schema)
+            }
+            written["responses"] = .object(Self.responses(["200"], reply))
+            try put(written, "post", at: "/?" + marks.map { "\($0.0)=\($0.1)" }.joined(separator: "&"))
         }
 
         private mutating func head(
@@ -262,17 +300,18 @@
             } else if !rest.isEmpty {
                 let required = rest.contains(where: \.isRequired)
                 written["requestBody"] = .object(
-                    Self.body("application/json", try part(operation.input, rest.count == input.count, at: id), required: required)
+                    Self.body(type, try part(operation.input, rest.count == input.count, at: id), required: required)
                 )
             }
-            written["responses"] = .object(try reply(id, operation, http["code"]?.number?.int ?? 200))
+            written["responses"] = .object(try reply(id, operation, http["code"]?.number?.int ?? 200, isUnwrapped: traits.has("aws.customizations#s3UnwrappedXmlOutput")))
             try put(written, method.lowercased(), at: address.path, place: address.place)
         }
 
         private mutating func reply(
             _ id: Amazon.Smithy.ID,
             _ operation: Amazon.Smithy.Operation,
-            _ status: Int
+            _ status: Int,
+            isUnwrapped: Bool
         ) throws(Amazon.Smithy.Reading.Error) -> Object {
             let output = try members(operation.output, of: id)
             var rest: [Amazon.Smithy.Member] = []
@@ -297,9 +336,14 @@
                 return Self.responses(statuses, content, headers)
             }
             guard !rest.isEmpty else { return Self.responses(statuses, nil, headers) }
+            if isUnwrapped, let member = rest.first {
+                var schema = try value(member, at: "\(id)")
+                if let markup { schema["xml"] = .object(markup.root(Amazon.Smithy.Markup.name(member.traits) ?? member.name)) }
+                return Self.responses(statuses, (type, schema), headers)
+            }
             return Self.responses(
                 statuses,
-                ("application/json", try part(operation.output, rest.count == output.count, at: id)),
+                (type, try part(operation.output, rest.count == output.count, at: id)),
                 headers
             )
         }
@@ -321,7 +365,22 @@
             at id: Amazon.Smithy.ID
         ) throws(Amazon.Smithy.Reading.Error) -> Object {
             if !isWhole { bound.insert(target) }
-            return try reference(target, at: "\(id)")
+            return try root(target, Amazon.Smithy.Traits(), at: id)
+        }
+
+        private var type: String { markup == nil ? "application/json" : "application/xml" }
+
+        private mutating func root(
+            _ target: Amazon.Smithy.ID,
+            _ traits: Amazon.Smithy.Traits,
+            at id: Amazon.Smithy.ID
+        ) throws(Amazon.Smithy.Reading.Error) -> Object {
+            var written = try reference(target, at: "\(id)")
+            guard let markup else { return written }
+            let shape = try shape(target, at: "\(id)")
+            let name = Amazon.Smithy.Markup.name(traits) ?? Amazon.Smithy.Markup.name(shape.traits) ?? target.name
+            written["xml"] = .object(markup.root(name))
+            return written
         }
 
         private mutating func content(
@@ -341,7 +400,7 @@
                 return [(media ?? "text/plain", Object([(key: "type", value: "string")]))]
 
             default:
-                return [("application/json", try reference(member.target, at: "\(id)"))]
+                return [(type, try root(member.target, member.traits, at: id))]
             }
         }
 
@@ -414,8 +473,45 @@
             at place: String
         ) throws(Amazon.Smithy.Reading.Error) -> Object {
             let shape = try shape(member.target, at: place)
+            var written = try value(member, shape, at: place)
+            if let xml = markup?.property(member, shape) {
+                var held = written["xml"]?.object ?? Object()
+                for part in xml { held[part.key] = part.value }
+                written["xml"] = .object(held)
+            }
+            return written
+        }
+
+        private mutating func value(
+            _ member: Amazon.Smithy.Member,
+            _ shape: Amazon.Smithy.Shape,
+            at place: String
+        ) throws(Amazon.Smithy.Reading.Error) -> Object {
+            if markup != nil, Amazon.Smithy.Markup.isFlattened(member) {
+                switch shape.kind {
+                case .list(var item):
+                    let name = Amazon.Smithy.Markup.name(member.traits) ?? member.name
+                    item.traits["smithy.api#xmlName"] = .string(name)
+                    var written = Object()
+                    written["type"] = "array"
+                    written["items"] = .object(try self.item(item, at: place))
+                    Self.constrain(&written, shape.traits, shape.kind)
+                    Self.describe(&written, member.traits)
+                    return written
+
+                case .map(let key, let value):
+                    var written = Object()
+                    written["type"] = "object"
+                    written["additionalProperties"] = .object(try self.value(value, at: place))
+                    written["xml"] = .object(Amazon.Smithy.Markup.entries(key, value, isFlattened: true))
+                    Self.describe(&written, member.traits)
+                    return written
+
+                default: break
+                }
+            }
             switch shape.kind {
-            case .simple: return try inline(member, .number, at: place)
+            case .simple: return try inline(member, markup == nil ? .number : .text, at: place)
 
             case .texts, .numbers, .list, .map, .structure, .union:
                 var written = try reference(member.target, at: place)
@@ -424,6 +520,15 @@
 
             case .operation, .resource, .service: throw .model(.unexpected(at: place))
             }
+        }
+
+        private mutating func item(_ member: Amazon.Smithy.Member, at place: String) throws(Amazon.Smithy.Reading.Error) -> Object {
+            var written = try value(member, try shape(member.target, at: place), at: place)
+            guard markup != nil else { return written }
+            var xml = written["xml"]?.object ?? Object()
+            for part in Amazon.Smithy.Markup.item(member) { xml[part.key] = part.value }
+            written["xml"] = .object(xml)
+            return written
         }
 
         private mutating func inline(
@@ -460,7 +565,7 @@
         ) throws(Amazon.Smithy.Reading.Error) -> Object {
             var written = Object()
             switch shape.kind {
-            case .simple(let simple): written = Self.simple(simple, Amazon.Smithy.Moment(shape.traits) ?? .number)
+            case .simple(let simple): written = Self.simple(simple, Amazon.Smithy.Moment(shape.traits) ?? (markup == nil ? .number : .text))
 
             case .texts(let members), .numbers(let members):
                 var values: [IETF.RFC.`8259`.Value] = []
@@ -470,11 +575,13 @@
 
             case .list(let member):
                 written["type"] = "array"
-                written["items"] = .object(try value(member, at: "\(id)"))
+                written["items"] = .object(try item(member, at: "\(id)"))
+                if markup != nil { written["xml"] = .object(Amazon.Smithy.Markup.wrapped) }
 
-            case .map(_, let member):
+            case .map(let key, let member):
                 written["type"] = "object"
                 written["additionalProperties"] = .object(try value(member, at: "\(id)"))
+                if markup != nil { written["xml"] = .object(Amazon.Smithy.Markup.entries(key, member, isFlattened: false)) }
 
             case .structure(let members):
                 written = try structure(members, of: id)

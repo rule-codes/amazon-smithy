@@ -42,7 +42,9 @@ The description states the protocol the service uses in `x-protocol`.
 
 - `restJson1`: each operation at its own method and address. A date that opens an address is sent, and left out of the operation's place in the client.
 - `awsJson1_0` and `awsJson1_1`: every operation is a POST to `/` with its name in the header `X-Amz-Target`. The description gives each the address `/#X-Amz-Target=<service>.<operation>`, and the client a call by the operation's name, such as `dynamodb.getItem(key:tableName:)`.
-- `awsQuery`, `ec2Query`, `restXml` and `rpcv2Cbor`: not read; each operation is named with its protocol.
+- `restXml`: as `restJson1`, with bodies and replies in XML. The XML traits (`xmlName`, `xmlAttribute`, `xmlFlattened`, `xmlNamespace`) and S3's unwrapped output become the `xml` object of each schema.
+- `awsQuery`: every operation is a POST to `/` with a form that holds `Action` and `Version`, and a reply in XML. The description gives each the address `/?Action=<operation>&Version=<version>`, and the client a call by the operation's name.
+- `ec2Query` and `rpcv2Cbor`: not read; each operation is named with its protocol.
 
 An operation with an event stream is named and left out. A member of a reply that stands in a header is a header of the reply, and one that is its status gives the reply the range `2XX` beside its own status, so that a generated client gives both. A member that stands in Content-Type is named and left out.
 
