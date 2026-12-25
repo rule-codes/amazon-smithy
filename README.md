@@ -44,7 +44,7 @@ The description states the protocol the service uses in `x-protocol`.
 - `awsJson1_0` and `awsJson1_1`: every operation is a POST to `/` with its name in the header `X-Amz-Target`. The description gives each the address `/#X-Amz-Target=<service>.<operation>`, and the client a call by the operation's name, such as `dynamodb.getItem(key:tableName:)`.
 - `awsQuery`, `ec2Query`, `restXml` and `rpcv2Cbor`: not read; each operation is named with its protocol.
 
-An operation with an event stream is named and left out. A member of a reply that stands in a header or is its status is named too, because a generated reply holds only the body.
+An operation with an event stream is named and left out. A member of a reply that stands in a header is a header of the reply, and one that is its status gives the reply the range `2XX` beside its own status, so that a generated client gives both. A member that stands in Content-Type is named and left out.
 
 ## Interface
 

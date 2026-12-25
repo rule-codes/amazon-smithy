@@ -119,7 +119,7 @@
         func `an operation of the REST protocol keeps its bindings, and its place leaves out the date`() throws {
             let reading = try Self.reading(["aws.protocols#restJson1"], ["GetOrder", "FindOrder", "PutPhoto"], Self.rest)
             #expect(reading.operations.count == 3)
-            #expect(reading.omitted == ["FindOrder.Tag (header ETag)", "GetOrder.Tag (header ETag)"])
+            #expect(reading.omitted.isEmpty)
             let output = Self.schema(reading, "GetOrderOutput")
             #expect(output?["properties"]?["total"]?["format"] == "int64")
             #expect(output?["properties"]?["Tag"] == nil)
@@ -131,6 +131,42 @@
             #expect(text.contains(#""2026-01-01/orders""#))
             #expect(text.contains(#"HTTP.Query.Pair("find", "Order")"#))
             #expect(text.contains("HTTP.Body.Octets()"))
+            #expect(text.contains("HTTP.Header.reply(Shop.API.Orders.Reply.GetHeaders.self)"))
+            #expect(text.contains("public var eTag: String?"))
+        }
+
+        @Test
+        func `a reply's status and headers are read, and its media type is named`() throws {
+            let reading = try Self.reading(
+                ["aws.protocols#restJson1"],
+                ["Invoke"],
+                [
+                    "shop#Invoke": [
+                        "type": "operation", "output": ["target": "shop#InvokeOutput"],
+                        "traits": ["smithy.api#http": ["method": "POST", "uri": "/invoke", "code": 200]],
+                    ],
+                    "shop#InvokeOutput": [
+                        "type": "structure",
+                        "members": [
+                            "StatusCode": ["target": "smithy.api#Integer", "traits": ["smithy.api#httpResponseCode": [:]]],
+                            "FunctionError": ["target": "smithy.api#String", "traits": ["smithy.api#httpHeader": "X-Error"]],
+                            "Meta": ["target": "shop#Texts", "traits": ["smithy.api#httpPrefixHeaders": "X-Meta-"]],
+                            "Kind": ["target": "smithy.api#String", "traits": ["smithy.api#httpHeader": "Content-Type"]],
+                            "Payload": ["target": "smithy.api#Blob", "traits": ["smithy.api#httpPayload": [:]]],
+                        ],
+                    ],
+                    "shop#Texts": ["type": "map", "key": ["target": "smithy.api#String"], "value": ["target": "smithy.api#String"]],
+                ]
+            )
+            #expect(reading.omitted == ["Invoke.Kind (header Content-Type)"])
+            let responses = reading.document.value["paths"]?["/invoke"]?["post"]?["responses"]
+            #expect(responses?["200"]?["headers"]?["X-Error"]?["schema"]?["type"] == "string")
+            #expect(responses?["200"] == responses?["2XX"])
+            let text = try Self.text(reading).text
+            #expect(text.contains("public func create() async throws(Shop.Failure) -> [Byte]"))
+            #expect(text.contains("-> HTTP.Reply.Message<Shop.API.Invoke.Reply.CreateHeaders, [Byte]>"))
+            #expect(text.contains("public var xError: String?"))
+            #expect(text.contains("public var xMeta: [String: String]"))
         }
 
         static func schema(_ reading: Amazon.Smithy.Reading, _ name: String) -> Value? {

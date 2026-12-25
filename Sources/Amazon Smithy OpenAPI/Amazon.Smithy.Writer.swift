@@ -156,7 +156,7 @@
             let input = try members(operation.input, of: id).isEmpty ? Self.empty : try reference(operation.input, at: "\(id)")
             written["requestBody"] = .object(Self.body(type, input, required: true))
             let output = try members(operation.output, of: id).isEmpty ? nil : try reference(operation.output, at: "\(id)")
-            written["responses"] = .object(Self.responses("200", output.map { (type, $0) }))
+            written["responses"] = .object(Self.responses(["200"], output.map { (type, $0) }))
             try put(written, "post", at: "/#X-Amz-Target=\(target)")
         }
 
@@ -199,13 +199,18 @@
             return body
         }
 
-        private static func responses(_ status: String, _ content: (type: String, schema: Object)?) -> Object {
+        private static func responses(
+            _ statuses: [String],
+            _ content: (type: String, schema: Object)?,
+            _ headers: Object = Object()
+        ) -> Object {
             var response = Object()
             response["description"] = ""
+            if !headers.isEmpty { response["headers"] = .object(headers) }
             if let content {
                 response["content"] = .object(Object([(key: content.type, value: media(content.schema))]))
             }
-            return Object([(key: status, value: .object(response))])
+            return Object(statuses.map { (key: $0, value: .object(response)) })
         }
 
         private mutating func put(_ operation: Object, _ method: String, at path: String, place: String? = nil) throws(Amazon.Smithy.Reading.Error) {
@@ -272,24 +277,42 @@
             let output = try members(operation.output, of: id)
             var rest: [Amazon.Smithy.Member] = []
             var payload: Amazon.Smithy.Member?
+            var headers = Object()
+            var statuses = ["\(status)"]
             for member in output {
                 switch Amazon.Smithy.Binding(member) {
                 case .payload: payload = member
-                case .header(let name): omitted.append("\(id.name).\(member.name) (header \(name))")
-                case .prefix(let name): omitted.append("\(id.name).\(member.name) (headers \(name)*)")
-                case .status: omitted.append("\(id.name).\(member.name) (status)")
+
+                case .header(let name) where name.lowercased() == "content-type":
+                    omitted.append("\(id.name).\(member.name) (header \(name))")
+
+                case .header(let name): headers[name] = .object(try header(member, at: id))
+                case .prefix(let name): headers[name + "*"] = .object(try header(member, at: id))
+                case .status: statuses.append("2XX")
                 case .body, .label, .query, .fields: rest.append(member)
                 }
             }
             if let payload {
                 let content = try content(payload, at: id, typed: false).first
-                return Self.responses("\(status)", content)
+                return Self.responses(statuses, content, headers)
             }
-            guard !rest.isEmpty else { return Self.responses("\(status)", nil) }
+            guard !rest.isEmpty else { return Self.responses(statuses, nil, headers) }
             return Self.responses(
-                "\(status)",
-                ("application/json", try part(operation.output, rest.count == output.count, at: id))
+                statuses,
+                ("application/json", try part(operation.output, rest.count == output.count, at: id)),
+                headers
             )
+        }
+
+        private mutating func header(
+            _ member: Amazon.Smithy.Member,
+            at id: Amazon.Smithy.ID
+        ) throws(Amazon.Smithy.Reading.Error) -> Object {
+            var written = Object()
+            if let text = member.traits.documentation { written["description"] = .string(text) }
+            if member.isRequired { written["required"] = true }
+            written["schema"] = .object(try inline(member, .header, at: "\(id)"))
+            return written
         }
 
         private mutating func part(
