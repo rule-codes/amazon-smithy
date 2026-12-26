@@ -50,6 +50,35 @@
             }
         }
 
+        static func url(_ rules: Amazon.Smithy.Rules, _ stated: [String: Value]) throws(Amazon.Smithy.Rules.Unknown) -> String? {
+            var given = stated
+            for (name, parameter) in rules.parameters {
+                switch parameter["builtIn"]?.string {
+                case "AWS::Region": given[name] = "{region}"
+                case "AWS::UseFIPS", "AWS::UseDualStack": given[name] = false
+                default: break
+                }
+            }
+            return try rules.endpoint(given)?["url"]?.string
+        }
+
+        static func prefixed(_ server: Value, by prefix: String, _ labels: [String: String]) -> Value? {
+            guard var written = server.object, let url = server["url"]?.string, let scheme = url.firstRange(of: "://") else { return nil }
+            var variables = server["variables"]?.object ?? IETF.RFC.`8259`.Object()
+            var host = ""
+            var rest = Substring(prefix)
+            while let start = rest.firstIndex(of: "{"), let end = rest[start...].firstIndex(of: "}") {
+                guard let header = labels[String(rest[rest.index(after: start)..<end])] else { return nil }
+                host += "\(rest[..<start]){\(header)}"
+                variables[header] = ["default": ""]
+                rest = rest[rest.index(after: end)...]
+            }
+            written["url"] = .string(url[..<scheme.upperBound] + host + rest + url[scheme.upperBound...])
+            written["x-name"] = nil
+            if !variables.isEmpty { written["variables"] = .object(variables) }
+            return .object(written)
+        }
+
         static func server(_ template: String, _ name: String, signed region: String? = nil) -> Value {
             var variables = IETF.RFC.`8259`.Object()
             for part in template.split(separator: "{").dropFirst() {

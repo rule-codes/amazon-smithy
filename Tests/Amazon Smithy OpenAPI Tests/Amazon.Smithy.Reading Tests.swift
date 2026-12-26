@@ -315,6 +315,9 @@
                 "members": [
                     "Events": ["target": "shop#Events", "traits": ["smithy.api#httpPayload": [:]]],
                     "Version": ["target": "smithy.api#String", "traits": ["smithy.api#httpHeader": "X-Version"]],
+                    "Type": ["target": "smithy.api#String", "traits": ["smithy.api#httpHeader": "Content-Type"]],
+                    "Status": ["target": "smithy.api#Integer", "traits": ["smithy.api#httpResponseCode": [:]]],
+                    "Note": ["target": "smithy.api#String"],
                 ],
             ],
             "shop#Events": [
@@ -342,7 +345,9 @@
         func `a reply that is an event stream has its events as parts and its errors as refusals`(name: String, path: String) throws {
             let reading = try Self.reading(["aws.protocols#\(name)"], ["Tail"], Self.stream)
             #expect(reading.unread.isEmpty)
-            #expect(reading.omitted == ["Tail (host prefix stream-)", "Tail.Version (beside an event stream)"])
+            let isBound = !name.hasPrefix("awsJson")
+            let left = isBound ? ["Note"] : ["Note", "Status", "Type", "Version"]
+            #expect(reading.omitted.sorted() == left.map { "Tail.\($0) (beside an event stream)" })
             let operation = reading.document.value["paths"]?[path]?["post"]
             let media = operation?["responses"]?["200"]?["content"]?["application/vnd.amazon.eventstream"]
             #expect(media?["schema"]?["$ref"] == "#/components/schemas/Events")
@@ -351,13 +356,61 @@
             #expect(Self.schema(reading, "Events")?["oneOf"]?.array?.count == 3)
 
             let text = try Self.text(reading).text
+            #expect(operation?["servers"]?[0]?["url"] == "https://stream-shop.{region}.amazonaws.com")
+            #expect(text.contains(#"HTTP.Target.Prefix("stream-")"#))
             #expect(text.contains("-> HTTP.Stream<Shop.Events, Shop.Failure>"))
+            #expect(text.contains(".CreateHeaders, HTTP.Stream<Shop.Events, Shop.Failure>>") == isBound)
+            #expect(operation?["responses"]?.object?.map(\.key) == (isBound ? ["200", "2XX"] : ["200"]))
+            for member in ["xVersion", "contentType"] { #expect(text.contains("public var \(member): String?") == isBound) }
             let details = name == "restXml" ? "Scan" : "Details"
             #expect(
                 text.contains(#".messages(["Photo": .init(payload: .bytes("Body"), headers: ["At"]), "Stats": .init(payload: .value("\#(details)"))])"#)
             )
             #expect(text.contains("public var at: Double?"))
             #expect(text.contains(".markup(Part.markup)") == (name == "restXml"))
+        }
+
+        static func job(_ traits: Value) -> Value {
+            [
+                "shop#GetJob": [
+                    "type": "operation", "input": ["target": "shop#GetJobInput"],
+                    "traits": [
+                        "smithy.api#http": ["method": "GET", "uri": "/job"], "smithy.api#endpoint": ["hostPrefix": "{Account}."],
+                        "smithy.rules#staticContextParams": ["Plane": ["value": "data"]],
+                    ],
+                ],
+                "shop#GetJobInput": ["type": "structure", "members": ["Account": ["target": "smithy.api#String", "traits": traits]]],
+            ]
+        }
+
+        @Test
+        func `a host prefix with a member of the request is that member's header, and one without a header is named`() throws {
+            let bound = Self.job(["smithy.api#hostLabel": [:], "smithy.api#required": [:], "smithy.api#httpHeader": "x-account"])
+            let reading = try Self.reading(["aws.protocols#restJson1"], ["GetJob"], bound)
+            #expect(reading.omitted.isEmpty)
+            let server = reading.document.value["paths"]?["/job"]?["get"]?["servers"]?[0]
+            #expect(server?["url"] == "https://{x-account}.shop.{region}.amazonaws.com")
+            #expect(server?["variables"]?["x-account"]?["default"]?.string?.isEmpty == true)
+            #expect(server?["x-name"] == nil)
+            #expect(try Self.text(reading).text.contains(#"HTTP.Target.Prefix("{x-account}.")"#))
+
+            let query = Self.job(["smithy.api#hostLabel": [:], "smithy.api#required": [:], "smithy.api#httpQuery": "account"])
+            #expect(try Self.reading(["aws.protocols#restJson1"], ["GetJob"], query).omitted == ["GetJob (host prefix {Account}.)"])
+        }
+
+        @Test
+        func `an operation the rules send to a host of its own is named with that host`() throws {
+            let isData: Value = ["fn": "stringEquals", "argv": [["ref": "Plane"], "data"]]
+            let rules: Value = [
+                "version": "1.0", "parameters": ["Region": ["builtIn": "AWS::Region", "type": "string"], "Plane": ["type": "string", "default": "control"]],
+                "rules": [
+                    ["type": "endpoint", "conditions": [isData], "endpoint": ["url": "https://data.{Region}.shop.example"]],
+                    ["type": "endpoint", "conditions": [], "endpoint": ["url": "https://shop.{Region}.shop.example"]],
+                ],
+            ]
+            let shapes = Self.job(["smithy.api#hostLabel": [:], "smithy.api#required": [:], "smithy.api#httpHeader": "x-account"])
+            let reading = try Self.reading(["aws.protocols#restJson1"], ["GetJob"], shapes, rules: rules)
+            #expect(reading.omitted == ["GetJob (host https://data.{region}.shop.example)"])
         }
 
         @Test

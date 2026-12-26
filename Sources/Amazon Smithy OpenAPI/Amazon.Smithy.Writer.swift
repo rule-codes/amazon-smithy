@@ -79,7 +79,6 @@
                     unread.append(.init(id.name, .stream(member: member.name)))
                     continue
                 }
-                if let prefix = shape.traits["smithy.api#endpoint"]?["hostPrefix"]?.string { omitted.append("\(id.name) (host prefix \(prefix))") }
                 switch `protocol` {
                 case .restJSON, .restXML: try rest(id, operation, shape.traits)
                 case .query: try ask(id, operation, shape.traits)
@@ -223,6 +222,15 @@
             if let text = traits.documentation { written["description"] = .string(text) }
             if traits.has("smithy.api#deprecated") { written["deprecated"] = true }
             if id.name.hasPrefix("List") { written["x-lists"] = true }
+            if let prefix = traits["smithy.api#endpoint"]?["hostPrefix"]?.string {
+                let labels = try labels(of: operation.input, at: id)
+                if let server = servers.first.flatMap({ Amazon.Smithy.Origins.prefixed($0, by: prefix, labels) }) {
+                    written["servers"] = [server]
+                } else {
+                    omitted.append("\(id.name) (host prefix \(prefix))")
+                }
+                if let host = host(of: traits) { omitted.append("\(id.name) (host \(host))") }
+            }
             var errors: [IETF.RFC.`8259`.Value] = []
             var thrown = operation.errors + service.errors
             if let stream = try stream(operation.output) {
@@ -242,6 +250,26 @@
             return written
         }
 
+        private func labels(of input: Amazon.Smithy.ID, at id: Amazon.Smithy.ID) throws(Amazon.Smithy.Reading.Error) -> [String: String] {
+            var labels: [String: String] = [:]
+            for member in try members(input, of: id) where member.traits.has("smithy.api#hostLabel") {
+                if case .header(let name) = Amazon.Smithy.Binding(member), member.isRequired { labels[member.name] = name }
+            }
+            return labels
+        }
+
+        private func host(of traits: Amazon.Smithy.Traits) -> String? {
+            guard let stated = traits["smithy.rules#staticContextParams"]?.object, let rules = Amazon.Smithy.Rules(self.traits) else { return nil }
+            var given: [String: IETF.RFC.`8259`.Value] = [:]
+            for (name, parameter) in stated { given[name] = parameter["value"] }
+            do throws(Amazon.Smithy.Rules.Unknown) {
+                let url = try Amazon.Smithy.Origins.url(rules, given)
+                return url == servers.first?["url"]?.string ? nil : url
+            } catch {
+                return nil
+            }
+        }
+
         private func union(_ target: Amazon.Smithy.ID, at id: Amazon.Smithy.ID) throws(Amazon.Smithy.Reading.Error) -> [Amazon.Smithy.Member] {
             guard case .union(let members) = try shape(target, at: "\(id)").kind else { throw .model(.unexpected(at: "\(target)")) }
             return members
@@ -253,13 +281,24 @@
             _ status: String,
             at id: Amazon.Smithy.ID
         ) throws(Amazon.Smithy.Reading.Error) -> Object {
+            var headers = Object()
+            var statuses = [status]
             for member in try members(operation.output, of: id) where member.name != stream.name {
-                omitted.append("\(id.name).\(member.name) (beside an event stream)")
+                switch Amazon.Smithy.Binding(member) {
+                case .header(let name) where markup != nil || `protocol` == .restJSON: headers[name] = .object(try header(member, at: id))
+                case .prefix(let name) where markup != nil || `protocol` == .restJSON: headers[name + "*"] = .object(try header(member, at: id))
+                case .status where markup != nil || `protocol` == .restJSON: statuses.append("2XX")
+                default: omitted.append("\(id.name).\(member.name) (beside an event stream)")
+                }
             }
             var media = Object()
             media["schema"] = .object(try reference(stream.target, at: "\(id)"))
             if markup != nil { media["x-parts"] = "application/xml" }
-            return [status: ["description": "", "content": ["application/vnd.amazon.eventstream": .object(media)]]]
+            var response = Object()
+            response["description"] = ""
+            if !headers.isEmpty { response["headers"] = .object(headers) }
+            response["content"] = ["application/vnd.amazon.eventstream": .object(media)]
+            return Object(statuses.map { (key: $0, value: .object(response)) })
         }
 
         private static let empty: Object = {

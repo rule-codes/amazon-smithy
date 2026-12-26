@@ -53,9 +53,8 @@ A member of a reply that stands in a header is a header of the reply, and one th
 An operation whose reply is an event stream, such as Bedrock's `ConverseStream`, has a reply of the type `application/vnd.amazon.eventstream` with the union of its events, from which `rule-codes/openapi` writes a call that gives them one by one. The errors of that union are no events: they join `x-errors`, and the call throws them.
 
 - A profile's `streams` states the event that ends a stream, so that one the vendor closes earlier is cut: `{"end": {"event": "End"}}` for S3's `SelectObjectContent`, `InvokeComplete` for Lambda's `InvokeWithResponseStream` and `metadata` for Bedrock's `ConverseStream`.
-- Headers, the status and other members beside the stream are named as left out, because the generated call gives the events alone.
+- A member beside the stream that stands in a header, and one that is the status, are given by the generated call with `Reply` after its name, before the first event. One that the protocol sends as an event of its own is named and left out.
 - An operation whose request is an event stream is named and not read. All of these in Bedrock are streams in both directions (`InvokeModelWithBidirectionalStream`): the request is still being sent while the reply is read, which needs one HTTP/2 connection open both ways and a signature on each message, and the generated client sends a request whole before it reads the reply.
-- A host prefix of an operation (`stream-` of CloudWatch Logs' `StartLiveTail`) is named as left out: the call goes to the client's origin, so the package gives that call a client with the prefixed host.
 
 ## Addresses
 
@@ -64,6 +63,10 @@ A model states its service's addresses as rules (`smithy.rules#endpointRuleSet`)
 - `origin`, `dualStackOrigin`, `fipsOrigin` and `fipsDualStackOrigin`, where the rules give them.
 - One of each for a parameter of the request that the rules put in the host, such as `bucketOrigin(bucket:region:)` of S3. The addresses of the operations are unchanged: S3's still hold the bucket in the path.
 - `x-signing-region` states the region a request is signed for where it is not the one asked, as for IAM.
+
+An operation that states a host prefix (`stream-` of CloudWatch Logs' `StartLiveTail`, `{AccountId}.` of S3 Control) has a server of its own: the first address of the service with that prefix, where a member of the request is the header it stands in. `rule-codes/openapi` writes the prefix into the call, so one client serves these operations too, and each request is signed for the host it goes to. The origin of a local stand-in is set with `origin(_:prefix: .omitted)` of `rule-codes/http-client`, which leaves the prefix out.
+
+An operation with a host prefix that the rules send to another host than the service's own is named with that host. `WriteGetObjectResponse` of S3 goes to `s3-object-lambda`, which is also the name its request is signed for, and the queries of Neptune Analytics to a data plane of their own: the package gives these a client with that origin.
 
 Addresses of the other partitions (China, GovCloud's own, the isolated regions), of access points and of accounts are not written. A model without rules gets one address from its `endpointPrefix`.
 
