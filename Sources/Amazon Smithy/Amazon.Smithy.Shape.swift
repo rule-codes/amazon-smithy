@@ -46,11 +46,16 @@ extension Amazon.Smithy.Shape {
         traits["smithy.api#mixin"] = nil
         self.traits = self.traits.merged(over: traits)
         var members = base.kind.members
+        var positions = [String: Int](
+            members.enumerated().lazy.map { ($0.element.name, $0.offset) },
+            uniquingKeysWith: { first, _ in first }
+        )
         for member in kind.members {
-            if let index = members.firstIndex(where: { $0.name == member.name }) {
+            if let index = positions[member.name] {
                 members[index].target = member.target
                 members[index].traits = member.traits.merged(over: members[index].traits)
             } else {
+                positions[member.name] = members.count
                 members.append(member)
             }
         }
