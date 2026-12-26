@@ -9,6 +9,8 @@
             private(set) var servers: [IETF.RFC.`8259`.Value] = []
 
             private let rules: Amazon.Smithy.Rules
+
+            private let stated: [String: IETF.RFC.`8259`.Value]
         }
     }
 
@@ -16,8 +18,9 @@
 
         typealias Value = IETF.RFC.`8259`.Value
 
-        init(_ rules: Amazon.Smithy.Rules) throws(Amazon.Smithy.Rules.Unknown) {
+        init(_ rules: Amazon.Smithy.Rules, stating stated: [String: Value] = [:]) throws(Amazon.Smithy.Rules.Unknown) {
             self.rules = rules
+            self.stated = stated
             try add(naming: nil)
             for (name, parameter) in rules.parameters
             where parameter["builtIn"] == nil && parameter["default"] == nil && parameter["type"]?.string?.lowercased() == "string" {
@@ -27,9 +30,9 @@
 
         private mutating func add(naming parameter: String?) throws(Amazon.Smithy.Rules.Unknown) {
             for (isFIPS, isDual) in [(false, false), (false, true), (true, false), (true, true)] {
-                var given: [String: Value] = [:]
-                for (name, stated) in rules.parameters {
-                    switch stated["builtIn"]?.string {
+                var given = stated
+                for (name, parameter) in rules.parameters {
+                    switch parameter["builtIn"]?.string {
                     case "AWS::Region": given[name] = "{region}"
                     case "AWS::UseFIPS": given[name] = .bool(isFIPS)
                     case "AWS::UseDualStack": given[name] = .bool(isDual)
@@ -50,7 +53,10 @@
             }
         }
 
-        static func url(_ rules: Amazon.Smithy.Rules, _ stated: [String: Value]) throws(Amazon.Smithy.Rules.Unknown) -> String? {
+        static func endpoint(
+            _ rules: Amazon.Smithy.Rules,
+            _ stated: [String: Value]
+        ) throws(Amazon.Smithy.Rules.Unknown) -> (url: String, signing: String?)? {
             var given = stated
             for (name, parameter) in rules.parameters {
                 switch parameter["builtIn"]?.string {
@@ -59,7 +65,9 @@
                 default: break
                 }
             }
-            return try rules.endpoint(given)?["url"]?.string
+            guard let endpoint = try rules.endpoint(given), let url = endpoint["url"]?.string else { return nil }
+            let schemes = endpoint["properties"]?["authSchemes"]?.array.map { Array($0) } ?? []
+            return (url, schemes.first { $0["name"] == "sigv4" }?["signingName"]?.string)
         }
 
         static func prefixed(_ server: Value, by prefix: String, _ labels: [String: String]) -> Value? {
@@ -79,7 +87,7 @@
             return .object(written)
         }
 
-        static func server(_ template: String, _ name: String, signed region: String? = nil) -> Value {
+        static func server(_ template: String, _ name: String, signed region: String? = nil, signing: String? = nil) -> Value {
             var variables = IETF.RFC.`8259`.Object()
             for part in template.split(separator: "{").dropFirst() {
                 let variable = String(part.prefix { $0 != "}" })
@@ -90,6 +98,7 @@
             server["x-name"] = .string(name)
             if !variables.isEmpty { server["variables"] = .object(variables) }
             if let region { server["x-signing-region"] = .string(region) }
+            if let signing { server["x-signing-name"] = .string(signing) }
             return .object(server)
         }
     }

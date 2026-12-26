@@ -430,18 +430,53 @@
         }
 
         @Test
-        func `an operation the rules send to a host of its own is named with that host`() throws {
+        func `an operation the rules send to a host of its own has that host and its signing name as its server`() throws {
             let isData: Value = ["fn": "stringEquals", "argv": [["ref": "Plane"], "data"]]
+            let signed: Value = ["authSchemes": [["name": "sigv4", "signingName": "shop-data"]]]
             let rules: Value = [
                 "version": "1.0", "parameters": ["Region": ["builtIn": "AWS::Region", "type": "string"], "Plane": ["type": "string", "default": "control"]],
                 "rules": [
-                    ["type": "endpoint", "conditions": [isData], "endpoint": ["url": "https://data.{Region}.shop.example"]],
+                    ["type": "endpoint", "conditions": [isData], "endpoint": ["url": "https://data.{Region}.shop.example", "properties": signed]],
                     ["type": "endpoint", "conditions": [], "endpoint": ["url": "https://shop.{Region}.shop.example"]],
                 ],
             ]
             let shapes = Self.job(["smithy.api#hostLabel": [:], "smithy.api#required": [:], "smithy.api#httpHeader": "x-account"])
             let reading = try Self.reading(["aws.protocols#restJson1"], ["GetJob"], shapes, rules: rules)
-            #expect(reading.omitted == ["GetJob (host https://data.{region}.shop.example)"])
+            #expect(reading.omitted.isEmpty)
+            let server = reading.document.value["paths"]?["/job"]?["get"]?["servers"]?[0]
+            #expect(server?["url"] == "https://{x-account}.data.{region}.shop.example")
+            #expect(server?["x-signing-name"] == "shop-data")
+            let text = try Self.text(reading).text
+            #expect(text.contains(#"HTTP.Target.Host("{x-account}.data.{region}.shop.example", from: "shop.{region}.shop.example")"#))
+            #expect(text.contains(#"HTTP.Header.Exact<HTTP.Router.Request>(.init(unchecked: "x-amz-signing-name"), .init(unchecked: "shop-data"))"#))
+        }
+
+        @Test
+        func `rules that need a parameter give the address of those most operations state`() throws {
+            let isData: Value = ["fn": "stringEquals", "argv": [["ref": "Plane"], "data"]]
+            let isControl: Value = ["fn": "stringEquals", "argv": [["ref": "Plane"], "control"]]
+            let rules: Value = [
+                "version": "1.0", "parameters": ["Region": ["builtIn": "AWS::Region", "type": "string"], "Plane": ["type": "string", "required": true]],
+                "rules": [
+                    ["type": "endpoint", "conditions": [isData], "endpoint": ["url": "https://{Region}.data.example"]],
+                    ["type": "endpoint", "conditions": [isControl], "endpoint": ["url": "https://shop.{Region}.example"]],
+                ],
+            ]
+            var shapes = Self.job(["smithy.api#hostLabel": [:], "smithy.api#required": [:], "smithy.api#httpHeader": "x-account"]).object ?? IETF.RFC.`8259`.Object()
+            for (name, path) in [("GetPlan", "/plan"), ("GetRule", "/rule")] {
+                shapes["shop#\(name)"] = [
+                    "type": "operation", "input": ["target": "shop#Empty"], "output": ["target": "shop#Empty"],
+                    "traits": [
+                        "smithy.api#http": ["method": "GET", "uri": .string(path)],
+                        "smithy.rules#staticContextParams": ["Plane": ["value": "control"]],
+                    ],
+                ]
+            }
+            shapes["shop#Empty"] = ["type": "structure", "members": [:]]
+            let reading = try Self.reading(["aws.protocols#restJson1"], ["GetJob", "GetPlan", "GetRule"], .object(shapes), rules: rules)
+            #expect(reading.omitted.isEmpty)
+            #expect(reading.document.value["servers"]?[0]?["url"] == "https://shop.{region}.example")
+            #expect(reading.document.value["paths"]?["/job"]?["get"]?["servers"]?[0]?["url"] == "https://{x-account}.{region}.data.example")
         }
 
         @Test

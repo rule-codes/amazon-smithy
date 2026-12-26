@@ -56,9 +56,14 @@
             self.markup = chosen == .restXML || chosen == .query ? Amazon.Smithy.Markup(model, traits) : nil
         }
 
-        private mutating func locate() {
+        private mutating func locate(_ operations: [Amazon.Smithy.ID]) {
             do throws(Amazon.Smithy.Rules.Unknown) {
-                if let rules = Amazon.Smithy.Rules(traits) { servers = try Amazon.Smithy.Origins(rules).servers }
+                if let rules = Amazon.Smithy.Rules(traits) {
+                    servers = try Amazon.Smithy.Origins(rules).servers
+                    if servers.isEmpty, let stated = prevailing(operations) {
+                        servers = try Amazon.Smithy.Origins(rules, stating: stated).servers
+                    }
+                }
             } catch {
                 omitted.append("endpointRuleSet (function \(error.function))")
             }
@@ -66,9 +71,22 @@
             servers = [Amazon.Smithy.Origins.server("https://\(prefix).{region}.amazonaws.com", "origin")]
         }
 
+        private func prevailing(_ operations: [Amazon.Smithy.ID]) -> [String: IETF.RFC.`8259`.Value]? {
+            let all = operations.compactMap { model[$0].map { Self.stated($0.traits) } }.filter { !$0.isEmpty }
+            let counts = all.reduce(into: [:]) { counts, stated in counts[stated, default: 0] += 1 }
+            return all.max { counts[$0, default: 0] < counts[$1, default: 0] }
+        }
+
+        private static func stated(_ traits: Amazon.Smithy.Traits) -> [String: IETF.RFC.`8259`.Value] {
+            var stated: [String: IETF.RFC.`8259`.Value] = [:]
+            for (name, parameter) in traits["smithy.rules#staticContextParams"]?.object ?? Object() { stated[name] = parameter["value"] }
+            return stated
+        }
+
         mutating func write() throws(Amazon.Smithy.Reading.Error) {
-            locate()
-            for id in try operations() {
+            let operations = try operations()
+            locate(operations)
+            for id in operations {
                 let shape = try shape(id, at: "\(self.id)")
                 guard case .operation(let operation) = shape.kind else { throw .model(.unexpected(at: "\(id)")) }
                 guard let `protocol` else {
@@ -224,12 +242,11 @@
             if id.name.hasPrefix("List") { written["x-lists"] = true }
             if let prefix = traits["smithy.api#endpoint"]?["hostPrefix"]?.string {
                 let labels = try labels(of: operation.input, at: id)
-                if let server = servers.first.flatMap({ Amazon.Smithy.Origins.prefixed($0, by: prefix, labels) }) {
+                if let server = server(of: traits).flatMap({ Amazon.Smithy.Origins.prefixed($0, by: prefix, labels) }) {
                     written["servers"] = [server]
                 } else {
                     omitted.append("\(id.name) (host prefix \(prefix))")
                 }
-                if let host = host(of: traits) { omitted.append("\(id.name) (host \(host))") }
             }
             var errors: [IETF.RFC.`8259`.Value] = []
             var thrown = operation.errors + service.errors
@@ -258,15 +275,16 @@
             return labels
         }
 
-        private func host(of traits: Amazon.Smithy.Traits) -> String? {
-            guard let stated = traits["smithy.rules#staticContextParams"]?.object, let rules = Amazon.Smithy.Rules(self.traits) else { return nil }
-            var given: [String: IETF.RFC.`8259`.Value] = [:]
-            for (name, parameter) in stated { given[name] = parameter["value"] }
+        private func server(of traits: Amazon.Smithy.Traits) -> IETF.RFC.`8259`.Value? {
+            let stated = Self.stated(traits)
+            guard !stated.isEmpty, let rules = Amazon.Smithy.Rules(self.traits) else { return servers.first }
             do throws(Amazon.Smithy.Rules.Unknown) {
-                let url = try Amazon.Smithy.Origins.url(rules, given)
-                return url == servers.first?["url"]?.string ? nil : url
+                guard let endpoint = try Amazon.Smithy.Origins.endpoint(rules, stated) else { return servers.first }
+                let signing = endpoint.signing.flatMap { $0 == self.traits["aws.auth#sigv4"]?["name"]?.string ? nil : $0 }
+                guard signing != nil || endpoint.url != servers.first?["url"]?.string else { return servers.first }
+                return Amazon.Smithy.Origins.server(endpoint.url, "origin", signing: signing)
             } catch {
-                return nil
+                return servers.first
             }
         }
 

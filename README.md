@@ -70,9 +70,9 @@ A model states its service's addresses as rules (`smithy.rules#endpointRuleSet`)
 
 An operation that states a host prefix (`stream-` of CloudWatch Logs' `StartLiveTail`, `{AccountId}.` of S3 Control) has a server of its own: the first address of the service with that prefix, where a member of the request is the header it stands in. `rule-codes/openapi` writes the prefix into the call, so one client serves these operations too, and each request is signed for the host it goes to. The origin of a local stand-in is set with `origin(_:prefix: .omitted)` of `rule-codes/http-client`, which leaves the prefix out.
 
-An operation with a host prefix that the rules send to another host than the service's own is named with that host. `WriteGetObjectResponse` of S3 goes to `s3-object-lambda`, which is also the name its request is signed for, and the queries of Neptune Analytics to a data plane of their own: the package gives these a client with that origin.
+An operation with a host prefix that the rules send to another host than the service's own has that host as its server, with the name it is signed for as `x-signing-name`: `WriteGetObjectResponse` of S3 goes to `{RequestRoute}.s3-object-lambda.{region}.amazonaws.com` and is signed for `s3-object-lambda`, and the queries of Neptune Analytics go to `{graphIdentifier}.{region}.neptune-graph.amazonaws.com`. The one client serves them: `origin` of `http-client` reads the region from its own host. A client of another form of host, as a FIPS or dual-stack one, refuses these calls.
 
-Addresses of the other partitions (China, GovCloud's own, the isolated regions), of access points and of accounts are not written. A model without rules gets one address from its `endpointPrefix`.
+Addresses of the other partitions (China, GovCloud's own, the isolated regions), of access points and of accounts are not written. A service whose rules give an address only for the parameters its operations state, as Neptune Analytics' control plane, gets the address of those most of its operations state. A model without rules gets one address from its `endpointPrefix`.
 
 ## Interface
 
