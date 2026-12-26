@@ -48,6 +48,10 @@ The description states the protocol the service uses in `x-protocol`.
 
 A member of a reply that stands in a header is a header of the reply, and one that is its status gives the reply the range `2XX` beside its own status, so that a generated client gives both. A member that stands in Content-Type is a header of a reply whose body is bytes or absent, and the description gives such a body the type `*/*`; where the protocol already says the type, the member is named and left out.
 
+## Sensitive values
+
+A shape with the trait `smithy.api#sensitive`, such as `SecretStringType` of Secrets Manager, has `"x-sensitive": true` in the description. The types `rule-codes/openapi` writes from it print `hidden` in the place of such a value. A body that is nothing but bytes or text, such as the payload of Lambda's `Invoke`, is no member of a type and is not marked.
+
 ## Event streams
 
 An operation whose reply is an event stream, such as Bedrock's `ConverseStream`, has a reply of the type `application/vnd.amazon.eventstream` with the union of its events, from which `rule-codes/openapi` writes a call that gives them one by one. The errors of that union are no events: they join `x-errors`, and the call throws them.

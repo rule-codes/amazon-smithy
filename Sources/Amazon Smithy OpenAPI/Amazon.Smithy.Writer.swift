@@ -817,6 +817,7 @@
             }
             if let pattern = traits.text("smithy.api#pattern") { schema["pattern"] = .string(pattern) }
             if traits.has("smithy.api#uniqueItems") { schema["uniqueItems"] = true }
+            if traits.has("smithy.api#sensitive") { schema["x-sensitive"] = true }
         }
     }
 #endif

@@ -74,6 +74,37 @@
         }
 
         @Test
+        func `a value the model calls sensitive is marked, by its shape, and hidden by the type that holds it`() throws {
+            let shapes: Value = [
+                "shop#GetPassword": ["type": "operation", "output": ["target": "shop#Password"]],
+                "shop#Password": [
+                    "type": "structure",
+                    "members": [
+                        "Name": ["target": "smithy.api#String"], "Text": ["target": "shop#Text"], "Bytes": ["target": "shop#Bytes"],
+                        "Earlier": ["target": "shop#Texts"], "Owner": ["target": "shop#Owner"],
+                    ],
+                ],
+                "shop#Text": ["type": "string", "traits": ["smithy.api#sensitive": [:]]],
+                "shop#Bytes": ["type": "blob", "traits": ["smithy.api#sensitive": [:]]],
+                "shop#Texts": ["type": "list", "member": ["target": "shop#Text"]],
+                "shop#Owner": ["type": "structure", "members": ["Mail": ["target": "smithy.api#String"]], "traits": ["smithy.api#sensitive": [:]]],
+            ]
+            let reading = try Self.reading(["aws.protocols#awsJson1_1"], ["GetPassword"], shapes)
+            let schemas = reading.document.value["components"]?["schemas"]
+            #expect(schemas?["Password"]?["properties"]?["Name"]?["x-sensitive"] == nil)
+            #expect(schemas?["Password"]?["properties"]?["Text"]?["x-sensitive"] == true)
+            #expect(schemas?["Password"]?["properties"]?["Bytes"]?["x-sensitive"] == true)
+            #expect(schemas?["Texts"]?["items"]?["x-sensitive"] == true)
+            #expect(schemas?["Owner"]?["x-sensitive"] == true)
+
+            let text = try Self.text(reading).text
+            #expect(text.contains(#""name": name as Any"#))
+            for name in ["text", "bytes", "earlier", "owner", "mail"] {
+                #expect(text.contains(#""\#(name)": \#(name).map { _ in "hidden" } as Any"#), "\(name)")
+            }
+        }
+
+        @Test
         func `the service states its address and the name its requests are signed for`() throws {
             let value = try Self.reading(["aws.protocols#awsJson1_0"], ["GetItem"], Self.calls).document.value
             #expect(value["servers"]?.array?.first?["url"] == "https://shop.{region}.amazonaws.com")
