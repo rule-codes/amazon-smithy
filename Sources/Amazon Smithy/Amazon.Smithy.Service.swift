@@ -1,8 +1,10 @@
+public import Version
+
 extension Amazon.Smithy {
 
     public struct Service: Sendable, Hashable {
 
-        public var version: String
+        public var version: Version.Opaque
 
         public var operations: [Amazon.Smithy.ID]
 
@@ -13,7 +15,7 @@ extension Amazon.Smithy {
         public var renamed: [Amazon.Smithy.ID: String]
 
         public init(
-            version: String = "",
+            version: Version.Opaque = "",
             operations: [Amazon.Smithy.ID] = [],
             resources: [Amazon.Smithy.ID] = [],
             errors: [Amazon.Smithy.ID] = [],
@@ -39,7 +41,7 @@ extension Amazon.Smithy.Service {
             }
         }
         self.init(
-            version: try fields.text("version") ?? "",
+            version: Version.Opaque(try fields.text("version") ?? ""),
             operations: try fields.targets("operations"),
             resources: try fields.targets("resources"),
             errors: try fields.targets("errors"),

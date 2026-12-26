@@ -1,14 +1,16 @@
+public import Version
+
 extension Amazon.Smithy {
 
     public struct Document: Sendable, Hashable {
 
-        public var version: String
+        public var version: Version.Opaque
 
         public private(set) var names: [Amazon.Smithy.ID]
 
         private var shapes: [Amazon.Smithy.ID: Amazon.Smithy.Shape]
 
-        public init(version: String = "2.0") {
+        public init(version: Version.Opaque = "2.0") {
             self.version = version
             names = []
             shapes = [:]
@@ -45,8 +47,8 @@ extension Amazon.Smithy.Document {
 
     public init(_ value: IETF.RFC.`8259`.Value) throws(Amazon.Smithy.Error) {
         let fields = try Amazon.Smithy.Fields(value, at: "#")
-        self.init(version: try fields.required("smithy"))
-        guard version == "2" || version.hasPrefix("2.") else { throw .unsupported(version, at: fields.path("smithy")) }
+        self.init(version: Version.Opaque(try fields.required("smithy")))
+        guard version == "2" || version.value.hasPrefix("2.") else { throw .unsupported(version.value, at: fields.path("smithy")) }
         var applied: [(id: Amazon.Smithy.ID, traits: Amazon.Smithy.Traits, place: String)] = []
         if let shapes = try fields.fields("shapes") {
             for (key, value) in shapes.object {

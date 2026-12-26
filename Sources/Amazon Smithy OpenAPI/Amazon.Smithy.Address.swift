@@ -5,7 +5,7 @@
 
         struct Address {
 
-            let path: String
+            let key: String
 
             let place: String?
 
@@ -15,8 +15,8 @@
 
     extension Amazon.Smithy.Address {
 
-        init(_ uri: String) {
-            let parts = uri.split(separator: "?", maxSplits: 1)
+        init(_ pattern: String) {
+            let parts = pattern.split(separator: "?", maxSplits: 1)
             var labels: [String: Label] = [:]
             let segments = (parts.first ?? "/").split(separator: "/").map { segment in
                 guard segment.hasPrefix("{"), segment.hasSuffix("}") else { return String(segment) }
@@ -27,7 +27,7 @@
             }
             let query = parts.count > 1 ? "?\(parts[1])" : ""
             self.init(
-                path: "/" + segments.joined(separator: "/") + query,
+                key: "/" + segments.joined(separator: "/") + query,
                 place: segments.first.map(Self.isDate) == true ? "/" + segments.dropFirst().joined(separator: "/") : nil,
                 labels: labels
             )

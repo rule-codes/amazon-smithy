@@ -100,7 +100,7 @@
                 switch `protocol` {
                 case .restJSON, .restXML: try rest(id, operation, shape.traits)
                 case .query: try ask(id, operation, shape.traits)
-                default: try call(id, operation, shape.traits, as: `protocol` == .json10 ? "1.0" : "1.1")
+                default: try call(id, operation, shape.traits, as: `protocol`)
                 }
                 read.append(id.name)
             }
@@ -147,7 +147,7 @@
         var description: IETF.RFC.`8259`.Value {
             var info = Object()
             info["title"] = .string(traits.text("smithy.api#title") ?? id.name)
-            info["version"] = .string(service.version)
+            info["version"] = .string(service.version.value)
             if let text = traits.documentation { info["description"] = .string(text) }
             var components = Object()
             components["schemas"] = .object(schemas)
@@ -177,9 +177,9 @@
             _ id: Amazon.Smithy.ID,
             _ operation: Amazon.Smithy.Operation,
             _ traits: Amazon.Smithy.Traits,
-            as version: String
+            as `protocol`: Amazon.Smithy.`Protocol`
         ) throws(Amazon.Smithy.Reading.Error) {
-            let type = "application/x-amz-json-\(version)"
+            let type = "application/x-amz-json-\(`protocol` == .json10 ? "1.0" : "1.1")"
             let target = "\(self.id.name).\(id.name)"
             var written = try head(id, operation, traits)
             written["parameters"] = [
@@ -202,7 +202,7 @@
             _ traits: Amazon.Smithy.Traits
         ) throws(Amazon.Smithy.Reading.Error) {
             var written = try head(id, operation, traits)
-            let marks = [("Action", id.name), ("Version", service.version)]
+            let marks = [("Action", id.name), ("Version", service.version.value)]
             let asked = try structure(try members(operation.input, of: id), of: operation.input)
             var properties = Object()
             var required: [IETF.RFC.`8259`.Value] = []
@@ -349,12 +349,12 @@
             return Object(statuses.map { (key: $0, value: .object(response)) })
         }
 
-        private mutating func put(_ operation: Object, _ method: String, at path: String, place: String? = nil) throws(Amazon.Smithy.Reading.Error) {
-            var item = paths[path]?.object ?? Object()
-            guard item[method] == nil else { throw .duplicate("\(method.uppercased()) \(path)") }
+        private mutating func put(_ operation: Object, _ method: String, at key: String, place: String? = nil) throws(Amazon.Smithy.Reading.Error) {
+            var item = paths[key]?.object ?? Object()
+            guard item[method] == nil else { throw .duplicate("\(method.uppercased()) \(key)") }
             item[method] = .object(operation)
             if let place { item["x-place"] = .string(place) }
-            paths[path] = .object(item)
+            paths[key] = .object(item)
         }
     }
 
@@ -408,7 +408,7 @@
                 let isUnwrapped = traits.has("aws.customizations#s3UnwrappedXmlOutput")
                 written["responses"] = .object(try reply(id, operation, status, isUnwrapped: isUnwrapped))
             }
-            try put(written, method.lowercased(), at: address.path, place: address.place)
+            try put(written, method.lowercased(), at: address.key, place: address.place)
         }
 
         private mutating func reply(
