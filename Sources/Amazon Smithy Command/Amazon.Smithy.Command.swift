@@ -65,7 +65,7 @@
             }
             print("\(reading.operations.count) operations read, \(reading.unread.count) unread")
             for operation in reading.unread { print("unread: \(operation)") }
-            for member in reading.omitted { print("not in the reply: \(member)") }
+            for member in reading.omitted { print("left out: \(member)") }
         }
 
         public static func reading(

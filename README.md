@@ -46,7 +46,16 @@ The description states the protocol the service uses in `x-protocol`.
 - `awsQuery`: every operation is a POST to `/` with a form that holds `Action` and `Version`, and a reply in XML. The description gives each the address `/?Action=<operation>&Version=<version>`, and the client a call by the operation's name.
 - `ec2Query` and `rpcv2Cbor`: not read; each operation is named with its protocol.
 
-An operation with an event stream is named and left out. A member of a reply that stands in a header is a header of the reply, and one that is its status gives the reply the range `2XX` beside its own status, so that a generated client gives both. A member that stands in Content-Type is a header of a reply whose body is bytes or absent, and the description gives such a body the type `*/*`; where the protocol already says the type, the member is named and left out.
+A member of a reply that stands in a header is a header of the reply, and one that is its status gives the reply the range `2XX` beside its own status, so that a generated client gives both. A member that stands in Content-Type is a header of a reply whose body is bytes or absent, and the description gives such a body the type `*/*`; where the protocol already says the type, the member is named and left out.
+
+## Event streams
+
+An operation whose reply is an event stream, such as Bedrock's `ConverseStream`, has a reply of the type `application/vnd.amazon.eventstream` with the union of its events, from which `rule-codes/openapi` writes a call that gives them one by one. The errors of that union are no events: they join `x-errors`, and the call throws them.
+
+- A profile's `streams` states the event that ends a stream, so that one the vendor closes earlier is cut: `{"end": {"event": "End"}}` for S3's `SelectObjectContent`, `InvokeComplete` for Lambda's `InvokeWithResponseStream` and `metadata` for Bedrock's `ConverseStream`.
+- Headers, the status and other members beside the stream are named as left out, because the generated call gives the events alone.
+- An operation whose request is an event stream is named and not read. All of these in Bedrock are streams in both directions (`InvokeModelWithBidirectionalStream`): the request is still being sent while the reply is read, which needs one HTTP/2 connection open both ways and a signature on each message, and the generated client sends a request whole before it reads the reply.
+- A host prefix of an operation (`stream-` of CloudWatch Logs' `StartLiveTail`) is named as left out: the call goes to the client's origin, so the package gives that call a client with the prefixed host.
 
 ## Addresses
 

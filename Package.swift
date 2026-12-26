@@ -28,7 +28,7 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(url: "https://github.com/rule-codes/amazon", branch: "main"),
+        .package(url: "https://github.com/rule-codes/amazon-publications", branch: "main"),
         .package(url: "https://github.com/rule-codes/ietf-rfc-8259", branch: "main"),
         .package(url: "https://github.com/rule-codes/openapi", branch: "main"),
         .package(url: "https://github.com/rule-codes/command", branch: "main"),
@@ -38,7 +38,7 @@ let package = Package(
         .target(
             name: "Amazon Smithy",
             dependencies: [
-                .product(name: "Amazon", package: "amazon"),
+                .product(name: "Amazon", package: "amazon-publications"),
                 .product(name: "IETF RFC 8259", package: "ietf-rfc-8259"),
             ]
         ),

@@ -297,19 +297,74 @@
             #expect(try Self.text(reading).text.contains("(_ request: HTTP.Body.Media)"))
         }
 
-        @Test
-        func `an event stream is named and not read`() throws {
-            let reading = try Self.reading(
-                ["aws.protocols#awsJson1_1"],
-                ["Tail"],
-                [
-                    "shop#Tail": ["type": "operation", "output": ["target": "shop#TailOutput"]],
-                    "shop#TailOutput": ["type": "structure", "members": ["events": ["target": "shop#Events"]]],
-                    "shop#Events": ["type": "union", "members": [:], "traits": ["smithy.api#streaming": [:]]],
-                ]
+        static let stream: Value = [
+            "shop#Tail": [
+                "type": "operation", "input": ["target": "shop#TailInput"], "output": ["target": "shop#TailOutput"],
+                "errors": [["target": "shop#Closed"]],
+                "traits": [
+                    "smithy.api#http": ["method": "POST", "uri": "/tail", "code": 200], "smithy.api#endpoint": ["hostPrefix": "stream-"],
+                ],
+            ],
+            "shop#Talk": [
+                "type": "operation", "input": ["target": "shop#TailOutput"], "output": ["target": "shop#TailOutput"],
+                "traits": ["smithy.api#http": ["method": "POST", "uri": "/talk", "code": 200]],
+            ],
+            "shop#TailInput": ["type": "structure", "members": ["Name": ["target": "smithy.api#String"]]],
+            "shop#TailOutput": [
+                "type": "structure",
+                "members": [
+                    "Events": ["target": "shop#Events", "traits": ["smithy.api#httpPayload": [:]]],
+                    "Version": ["target": "smithy.api#String", "traits": ["smithy.api#httpHeader": "X-Version"]],
+                ],
+            ],
+            "shop#Events": [
+                "type": "union", "traits": ["smithy.api#streaming": [:]],
+                "members": [
+                    "Lines": ["target": "shop#Lines"], "Photo": ["target": "shop#Photo"], "Stats": ["target": "shop#Stats"],
+                    "closed": ["target": "shop#Closed"], "busy": ["target": "shop#Busy"],
+                ],
+            ],
+            "shop#Lines": ["type": "structure", "members": ["Text": ["target": "smithy.api#String"]]],
+            "shop#Photo": [
+                "type": "structure",
+                "members": [
+                    "Body": ["target": "smithy.api#Blob", "traits": ["smithy.api#eventPayload": [:]]],
+                    "At": ["target": "smithy.api#Timestamp", "traits": ["smithy.api#eventHeader": [:]]],
+                ],
+            ],
+            "shop#Stats": ["type": "structure", "members": ["Details": ["target": "shop#Scan", "traits": ["smithy.api#eventPayload": [:]]]]],
+            "shop#Scan": ["type": "structure", "members": ["Read": ["target": "smithy.api#Long"]]],
+            "shop#Closed": ["type": "structure", "members": [:], "traits": ["smithy.api#error": "client"]],
+            "shop#Busy": ["type": "structure", "members": [:], "traits": ["smithy.api#error": "server", "smithy.api#httpError": 503]],
+        ]
+
+        @Test(arguments: [("restJson1", "/tail"), ("restXml", "/tail"), ("awsJson1_1", "/#X-Amz-Target=Shop_2026.Tail")])
+        func `a reply that is an event stream has its events as parts and its errors as refusals`(name: String, path: String) throws {
+            let reading = try Self.reading(["aws.protocols#\(name)"], ["Tail"], Self.stream)
+            #expect(reading.unread.isEmpty)
+            #expect(reading.omitted == ["Tail (host prefix stream-)", "Tail.Version (beside an event stream)"])
+            let operation = reading.document.value["paths"]?[path]?["post"]
+            let media = operation?["responses"]?["200"]?["content"]?["application/vnd.amazon.eventstream"]
+            #expect(media?["schema"]?["$ref"] == "#/components/schemas/Events")
+            #expect(media?["x-parts"] == (name == "restXml" ? "application/xml" : nil))
+            #expect(operation?["x-errors"]?.array.map { $0.map { $0["name"]?.string } } == ["Closed", "Busy"])
+            #expect(Self.schema(reading, "Events")?["oneOf"]?.array?.count == 3)
+
+            let text = try Self.text(reading).text
+            #expect(text.contains("-> HTTP.Stream<Shop.Events, Shop.Failure>"))
+            let details = name == "restXml" ? "Scan" : "Details"
+            #expect(
+                text.contains(#".messages(["Photo": .init(payload: .bytes("Body"), headers: ["At"]), "Stats": .init(payload: .value("\#(details)"))])"#)
             )
+            #expect(text.contains("public var at: Double?"))
+            #expect(text.contains(".markup(Part.markup)") == (name == "restXml"))
+        }
+
+        @Test
+        func `an operation whose request is an event stream is named and not read`() throws {
+            let reading = try Self.reading(["aws.protocols#restJson1"], ["Talk"], Self.stream)
             #expect(reading.operations.isEmpty)
-            #expect(reading.unread == [.init("Tail", .stream(member: "events"))])
+            #expect(reading.unread == [.init("Talk", .stream(member: "Events"))])
         }
 
         static let grants: Value = [
