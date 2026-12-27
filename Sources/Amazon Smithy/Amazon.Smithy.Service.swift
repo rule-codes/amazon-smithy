@@ -1,32 +1,20 @@
+import Product_Macro
 public import Version
 
 extension Amazon.Smithy {
 
+    @Memberwise
     public struct Service: Sendable, Hashable {
 
-        public var version: Version.Opaque
+        public var version: Version.Opaque = ""
 
-        public var operations: [Amazon.Smithy.ID]
+        public var operations: [Amazon.Smithy.ID] = []
 
-        public var resources: [Amazon.Smithy.ID]
+        public var resources: [Amazon.Smithy.ID] = []
 
-        public var errors: [Amazon.Smithy.ID]
+        public var errors: [Amazon.Smithy.ID] = []
 
-        public var renamed: [Amazon.Smithy.ID: String]
-
-        public init(
-            version: Version.Opaque = "",
-            operations: [Amazon.Smithy.ID] = [],
-            resources: [Amazon.Smithy.ID] = [],
-            errors: [Amazon.Smithy.ID] = [],
-            renamed: [Amazon.Smithy.ID: String] = [:]
-        ) {
-            self.version = version
-            self.operations = operations
-            self.resources = resources
-            self.errors = errors
-            self.renamed = renamed
-        }
+        public var renamed: [Amazon.Smithy.ID: String] = [:]
     }
 }
 
