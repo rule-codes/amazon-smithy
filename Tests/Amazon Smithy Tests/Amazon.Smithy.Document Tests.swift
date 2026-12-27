@@ -85,4 +85,13 @@ struct `Amazon.Smithy.Document Tests` {
             try Self.model(["shop#Gone": ["type": "apply", "traits": [:]]])
         }
     }
+
+    @Test
+    func `a shape set to nil is gone, from the names too`() throws {
+        var model = try Self.model(["shop#Ping": ["type": "operation"]])
+        let id = try Self.id("Ping")
+        model[id] = nil
+        #expect(model[id] == nil)
+        #expect(model.names.isEmpty)
+    }
 }

@@ -74,7 +74,7 @@
         private func prevailing(_ operations: [Amazon.Smithy.ID]) -> [String: IETF.RFC.`8259`.Value]? {
             let all = operations.compactMap { model[$0].map { Self.stated($0.traits) } }.filter { !$0.isEmpty }
             let counts = all.reduce(into: [:]) { counts, stated in counts[stated, default: 0] += 1 }
-            return all.max { counts[$0, default: 0] < counts[$1, default: 0] }
+            return all.max { counts[$0] ?? 0 < counts[$1] ?? 0 }
         }
 
         private static func stated(_ traits: Amazon.Smithy.Traits) -> [String: IETF.RFC.`8259`.Value] {

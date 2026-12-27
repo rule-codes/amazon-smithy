@@ -2,6 +2,7 @@
     import Testing
 
     import Amazon_Smithy_Command
+    import Command
     import File_System
     import File_System_Test_Support
 
@@ -24,6 +25,25 @@
                 try await command.run()
                 #expect(File(try File.Path(root + "/openapi.json")).stat.exists)
             }
+        }
+
+        @Test
+        func `takes the model and the description from the command line`() throws {
+            let command = try Command::Command.parse(
+                Amazon.Smithy.Command.self,
+                from: ["--model", "smithy.json", "--description", "openapi.json"],
+                initial: Amazon.Smithy.Command()
+            )
+            #expect(command == Amazon.Smithy.Command(model: "smithy.json", description: "openapi.json"))
+            #expect(Amazon.Smithy.Command.configuration.name == "smithy")
+        }
+
+        @Test
+        func `names the file it cannot read`() throws {
+            let error = #expect(throws: Amazon.Smithy.Command.Error.self) {
+                try Amazon.Smithy.Command.reading(of: "missing/smithy.json")
+            }
+            #expect(try #require(error).description.hasPrefix("missing/smithy.json: "))
         }
     }
 #endif

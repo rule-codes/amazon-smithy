@@ -291,7 +291,9 @@
             let text = try OpenAPI.Generator(reading.document, profile: .init(namespace: "Shop")).output().types.map(\.element).joined()
             #expect(text.contains("public static func origin() -> String {"))
             #expect(text.contains(#"public static func shelfOrigin(shelf: String, region: String = "us-east-1") -> String {"#))
-            #expect(text.contains(#""https://\(shelf).shop.\(region).amazonaws.com""#))
+            #expect(
+                [#""https://""#, "shelf", #"".shop.""#, "region", #"".amazonaws.com""#].allSatisfy { text.contains("address += \($0)") }
+            )
         }
 
         @Test
@@ -599,6 +601,28 @@
             #expect(throws: Amazon.Smithy.Reading.Error.self) {
                 try Self.reading(["aws.protocols#awsJson1_0"], ["Gone"], [:])
             }
+        }
+
+        @Test
+        func `a missing service is named in the words of its error`() throws {
+            let id = try #require(Amazon.Smithy.ID("shop#Gone"))
+            #expect(Amazon.Smithy.Reading.Error.service(id).description == "the model holds no service shop#Gone")
+            #expect(Amazon.Smithy.Reading.Error.service(nil).description == "the model holds no service")
+        }
+
+        @Test
+        func `an address takes an element of a list the rules hold`() throws {
+            let rules: Value = [
+                "version": "1.0", "parameters": ["Hosts": ["type": "stringArray", "default": ["shelf"]]],
+                "rules": [
+                    [
+                        "type": "endpoint", "conditions": [["fn": "getAttr", "argv": [["ref": "Hosts"], "[0]"], "assign": "Host"]],
+                        "endpoint": ["url": "https://{Host}.example"],
+                    ]
+                ],
+            ]
+            let reading = try Self.reading(["aws.protocols#awsJson1_0"], ["GetItem"], Self.calls, rules: rules)
+            #expect(reading.document.value["servers"]?.array.map { $0.compactMap { $0["url"]?.string } } == Array(repeating: "https://shelf.example", count: 4))
         }
     }
 #endif
