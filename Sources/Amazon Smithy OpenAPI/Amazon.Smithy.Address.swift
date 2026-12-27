@@ -35,7 +35,7 @@
 
         private static func isDate(_ text: String) -> Bool {
             let parts = text.split(separator: "-", omittingEmptySubsequences: false)
-            return parts.map(\.count) == [4, 2, 2] && parts.allSatisfy { $0.allSatisfy { ("0"..."9").contains($0) } }
+            return parts.map(\.count) == [4, 2, 2] && parts.allSatisfy { $0.allSatisfy { "0123456789".contains($0) } }
         }
     }
 #endif

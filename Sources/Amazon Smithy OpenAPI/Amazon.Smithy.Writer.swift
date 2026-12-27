@@ -73,8 +73,9 @@
 
         private func prevailing(_ operations: [Amazon.Smithy.ID]) -> [String: IETF.RFC.`8259`.Value]? {
             let all = operations.compactMap { model[$0].map { Self.stated($0.traits) } }.filter { !$0.isEmpty }
-            let counts = all.reduce(into: [:]) { counts, stated in counts[stated, default: 0] += 1 }
-            return all.max { counts[$0] ?? 0 < counts[$1] ?? 0 }
+            let counts = all.reduce(into: [:]) { counts, stated in counts[stated, default: 0] &+= 1 }
+            let most = counts.values.max()
+            return all.first { counts[$0] == most }
         }
 
         private static func stated(_ traits: Amazon.Smithy.Traits) -> [String: IETF.RFC.`8259`.Value] {
@@ -93,8 +94,8 @@
                     unread.append(.init(id.name, .protocols(traits.protocols)))
                     continue
                 }
-                if let member = try stream(operation.input) {
-                    unread.append(.init(id.name, .stream(member: member.name)))
+                if let stream = try stream(operation.input) {
+                    unread.append(.init(id.name, .stream(member: stream.member.name)))
                     continue
                 }
                 switch `protocol` {
@@ -130,10 +131,12 @@
             return members
         }
 
-        private func stream(_ side: Amazon.Smithy.ID) throws(Amazon.Smithy.Reading.Error) -> Amazon.Smithy.Member? {
+        private func stream(
+            _ side: Amazon.Smithy.ID
+        ) throws(Amazon.Smithy.Reading.Error) -> (member: Amazon.Smithy.Member, events: [Amazon.Smithy.Member])? {
             for member in try members(side, of: side) {
                 let shape = try shape(member.target, at: "\(side)")
-                if case .union = shape.kind, shape.traits.has(Self.streaming) { return member }
+                if case .union(let events) = shape.kind, shape.traits.has(Self.streaming) { return (member, events) }
             }
             return nil
         }
@@ -188,7 +191,7 @@
             let input = try members(operation.input, of: id).isEmpty ? Self.empty : try reference(operation.input, at: "\(id)")
             written["requestBody"] = .object(Self.body(type, input, required: true))
             if let stream = try stream(operation.output) {
-                written["responses"] = .object(try events(stream, of: operation, "200", at: id))
+                written["responses"] = .object(try events(stream.member, of: operation, "200", at: id))
                 return try put(written, "post", at: "/#X-Amz-Target=\(target)")
             }
             let output = try members(operation.output, of: id).isEmpty ? nil : try reference(operation.output, at: "\(id)")
@@ -251,7 +254,7 @@
             var errors: [IETF.RFC.`8259`.Value] = []
             var thrown = operation.errors + service.errors
             if let stream = try stream(operation.output) {
-                for member in try union(stream.target, at: id) where try isError(member, of: id) && !thrown.contains(member.target) {
+                for member in stream.events where try isError(member, of: id) && !thrown.contains(member.target) {
                     thrown.append(member.target)
                 }
             }
@@ -286,11 +289,6 @@
             } catch {
                 return servers.first
             }
-        }
-
-        private func union(_ target: Amazon.Smithy.ID, at id: Amazon.Smithy.ID) throws(Amazon.Smithy.Reading.Error) -> [Amazon.Smithy.Member] {
-            guard case .union(let members) = try shape(target, at: "\(id)").kind else { throw .model(.unexpected(at: "\(target)")) }
-            return members
         }
 
         private mutating func events(
@@ -375,15 +373,28 @@
             var typed = false
             let input = try members(operation.input, of: id)
             for member in input {
-                let binding = Amazon.Smithy.Binding(member)
-                switch binding {
+                switch Amazon.Smithy.Binding(member) {
                 case .body: rest.append(member)
                 case .payload: payload = member
 
-                case .label, .query, .fields, .header, .prefix:
-                    if case .header(let name) = binding, name.lowercased() == "content-type" { typed = true }
-                    parameters.append(.object(try parameter(member, binding, address, at: id)))
+                case .label:
+                    guard let label = address.labels[member.name] else {
+                        throw .binding("smithy.api#httpLabel", at: "\(id)/\(member.name)")
+                    }
+                    let stated = label.isGreedy ? Object([(key: "allowReserved", value: true)]) : Object()
+                    parameters.append(try parameter(member, label.name, in: "path", stating: stated, .text, at: id))
 
+                case .query(let name): parameters.append(try parameter(member, name, in: "query", .text, at: id))
+
+                case .fields:
+                    let stated = Object([(key: "style", value: "form"), (key: "explode", value: true)])
+                    parameters.append(try parameter(member, member.name, in: "query", stating: stated, .text, at: id))
+
+                case .header(let name):
+                    if name.lowercased() == "content-type" { typed = true }
+                    parameters.append(try parameter(member, name, in: "header", .header, at: id))
+
+                case .prefix(let name): parameters.append(try parameter(member, name + "*", in: "header", .header, at: id))
                 case .status: throw .binding("smithy.api#httpResponseCode", at: "\(id)/\(member.name)")
                 }
             }
@@ -403,7 +414,7 @@
             }
             let status = http["code"]?.number?.int ?? 200
             if let stream = try stream(operation.output) {
-                written["responses"] = .object(try events(stream, of: operation, "\(status)", at: id))
+                written["responses"] = .object(try events(stream.member, of: operation, "\(status)", at: id))
             } else {
                 let isUnwrapped = traits.has("aws.customizations#s3UnwrappedXmlOutput")
                 written["responses"] = .object(try reply(id, operation, status, isUnwrapped: isUnwrapped))
@@ -520,51 +531,20 @@
 
         private mutating func parameter(
             _ member: Amazon.Smithy.Member,
-            _ binding: Amazon.Smithy.Binding,
-            _ address: Amazon.Smithy.Address,
+            _ name: String,
+            in place: String,
+            stating stated: Object = Object(),
+            _ format: Amazon.Smithy.Moment,
             at id: Amazon.Smithy.ID
-        ) throws(Amazon.Smithy.Reading.Error) -> Object {
-            let format: Amazon.Smithy.Moment
+        ) throws(Amazon.Smithy.Reading.Error) -> IETF.RFC.`8259`.Value {
             var written = Object()
-            switch binding {
-            case .label:
-                guard let label = address.labels[member.name] else {
-                    throw .binding("smithy.api#httpLabel", at: "\(id)/\(member.name)")
-                }
-                written["name"] = .string(label.name)
-                written["in"] = "path"
-                if label.isGreedy { written["allowReserved"] = true }
-                format = .text
-
-            case .query(let name):
-                written["name"] = .string(name)
-                written["in"] = "query"
-                format = .text
-
-            case .fields:
-                written["name"] = .string(member.name)
-                written["in"] = "query"
-                written["style"] = "form"
-                written["explode"] = true
-                format = .text
-
-            case .header(let name):
-                written["name"] = .string(name)
-                written["in"] = "header"
-                format = .header
-
-            case .prefix(let name):
-                written["name"] = .string(name + "*")
-                written["in"] = "header"
-                format = .header
-
-            case .body, .payload, .status:
-                throw .binding(member.name, at: "\(id)")
-            }
+            written["name"] = .string(name)
+            written["in"] = .string(place)
+            for part in stated { written[part.key] = part.value }
             written["required"] = .bool(member.isRequired)
             if let text = member.traits.documentation { written["description"] = .string(text) }
             written["schema"] = .object(try inline(member, format, at: "\(id)"))
-            return written
+            return .object(written)
         }
     }
 
@@ -606,6 +586,7 @@
                 case .list(var item):
                     let name = Amazon.Smithy.Markup.name(member.traits) ?? member.name
                     item.traits["smithy.api#xmlName"] = .string(name)
+                    item.traits[Amazon.Smithy.Markup.flattened] = nil
                     var written = Object()
                     written["type"] = "array"
                     written["items"] = .object(try self.item(item, at: place))
@@ -613,7 +594,8 @@
                     Self.describe(&written, member.traits)
                     return written
 
-                case .map(let key, let value):
+                case .map(let key, var value):
+                    value.traits[Amazon.Smithy.Markup.flattened] = nil
                     var written = Object()
                     written["type"] = "object"
                     written["additionalProperties"] = .object(try self.value(value, at: place))
@@ -648,9 +630,11 @@
         private mutating func inline(
             _ member: Amazon.Smithy.Member,
             _ moment: Amazon.Smithy.Moment,
-            at place: String
+            at place: String,
+            within outer: Set<Amazon.Smithy.ID> = []
         ) throws(Amazon.Smithy.Reading.Error) -> Object {
             let shape = try shape(member.target, at: place)
+            guard !outer.contains(member.target) else { throw .model(.unexpected(at: place)) }
             let traits = member.traits.merged(over: shape.traits)
             var written = Object()
             switch shape.kind {
@@ -659,11 +643,11 @@
 
             case .list(let item):
                 written["type"] = "array"
-                written["items"] = .object(try inline(item, moment, at: "\(member.target)"))
+                written["items"] = .object(try inline(item, moment, at: "\(member.target)", within: outer.union([member.target])))
 
             case .map(_, let value):
                 written["type"] = "object"
-                written["additionalProperties"] = .object(try inline(value, moment, at: "\(member.target)"))
+                written["additionalProperties"] = .object(try inline(value, moment, at: "\(member.target)", within: outer.union([member.target])))
 
             case .texts, .numbers, .structure, .union: return try reference(member.target, at: place)
             case .operation, .resource, .service: throw .model(.unexpected(at: place))

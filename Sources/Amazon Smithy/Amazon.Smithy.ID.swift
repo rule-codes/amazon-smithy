@@ -22,8 +22,8 @@ extension Amazon.Smithy.ID: LosslessStringConvertible {
         let parts = description.split(separator: "#", omittingEmptySubsequences: false)
         guard parts.count == 2, !parts[0].isEmpty else { return nil }
         let names = parts[1].split(separator: "$", omittingEmptySubsequences: false)
-        guard names.count <= 2, names.allSatisfy({ !$0.isEmpty }) else { return nil }
-        self.init(namespace: String(parts[0]), name: String(names[0]), member: names.count == 2 ? String(names[1]) : nil)
+        guard let name = names.first, names.count <= 2, names.allSatisfy({ !$0.isEmpty }) else { return nil }
+        self.init(namespace: String(parts[0]), name: String(name), member: names.dropFirst().first.map(String.init))
     }
 
     public var description: String { "\(namespace)#\(name)" + (member.map { "$\($0)" } ?? "") }

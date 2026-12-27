@@ -95,17 +95,11 @@
         }
 
         private static func attribute(_ name: String, of value: Value) -> Value? {
-            var value = value
-            for part in name.split(whereSeparator: { ".[]".contains($0) }) {
-                if let index = Int(part) {
-                    guard let array = value.array.map({ Array($0) }), array.indices.contains(index) else { return nil }
-                    value = array[index]
-                } else {
-                    guard let next = value[String(part)] else { return nil }
-                    value = next
-                }
-            }
-            return value
+            name.split(whereSeparator: { ".[]".contains($0) }).reduce(value as Value?) { held, part in held.flatMap { element(part, of: $0) } }
+        }
+
+        private static func element(_ part: Substring, of value: Value) -> Value? {
+            Int(part).flatMap { index in value.array?.enumerated().first { $0.offset == index }?.element } ?? value[String(part)]
         }
 
         private static func filled(_ text: String, _ scope: [String: Value]) -> String? {
@@ -113,7 +107,7 @@
             var rest = Substring(text)
             while let start = rest.firstIndex(of: "{"), let end = rest[start...].firstIndex(of: "}") {
                 written += rest[..<start]
-                let parts = rest[rest.index(after: start)..<end].split(separator: "#", maxSplits: 1).map(String.init)
+                let parts = rest[start...].dropFirst().prefix { $0 != "}" }.split(separator: "#", maxSplits: 1).map(String.init)
                 guard let name = parts.first, let held = scope[name],
                     let value = parts.count > 1 ? attribute(parts[1], of: held) : held, let value = value.string
                 else { return nil }

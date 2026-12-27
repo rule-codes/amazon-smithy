@@ -50,7 +50,9 @@
             return written.isEmpty ? nil : written
         }
 
-        static func isFlattened(_ member: Amazon.Smithy.Member) -> Bool { member.traits.has("smithy.api#xmlFlattened") }
+        static let flattened = "smithy.api#xmlFlattened"
+
+        static func isFlattened(_ member: Amazon.Smithy.Member) -> Bool { member.traits.has(flattened) }
 
         static func name(_ traits: Amazon.Smithy.Traits) -> String? { traits.text("smithy.api#xmlName") }
 

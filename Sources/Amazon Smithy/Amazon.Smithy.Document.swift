@@ -62,8 +62,7 @@ extension Amazon.Smithy.Document {
             }
         }
         applied = applied.filter { !apply($0.traits, to: $0.id) }
-        var mixed: Set<Amazon.Smithy.ID> = []
-        for id in names { try mix(id, &mixed, below: []) }
+        for id in names { try mix(id, below: []) }
         for (id, traits, place) in applied {
             guard apply(traits, to: id) else { throw .unresolved(id, at: place) }
         }
@@ -75,20 +74,15 @@ extension Amazon.Smithy.Document {
         return true
     }
 
-    private mutating func mix(
-        _ id: Amazon.Smithy.ID,
-        _ mixed: inout Set<Amazon.Smithy.ID>,
-        below: [Amazon.Smithy.ID]
-    ) throws(Amazon.Smithy.Error) {
-        guard !mixed.contains(id), var shape = shapes[id] else { return }
+    private mutating func mix(_ id: Amazon.Smithy.ID, below: [Amazon.Smithy.ID]) throws(Amazon.Smithy.Error) {
+        guard var shape = shapes[id] else { return }
         guard !below.contains(id) else { throw .unexpected(at: "\(id)/mixins") }
         for base in shape.mixins.reversed() {
-            try mix(base, &mixed, below: below + [id])
+            try mix(base, below: below + [id])
             shape.mix(try self.shape(base, at: "\(id)/mixins"))
         }
         shape.mixins = []
         shapes[id] = shape
-        mixed.insert(id)
     }
 }
 

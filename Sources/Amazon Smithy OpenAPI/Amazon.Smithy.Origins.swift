@@ -47,7 +47,7 @@
                 let signing = schemes.first { $0["name"] == "sigv4" }
                 guard schemes.isEmpty || signing != nil else { continue }
                 let words = [variable, isFIPS ? "fips" : nil, isDual ? "dualStack" : nil, "origin"].compactMap(\.self)
-                let name = words[0] + words.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
+                let name = words.reduce(into: "") { $0 += $0.isEmpty ? $1 : $1.prefix(1).uppercased() + $1.dropFirst() }
                 let region = signing?["signingRegion"]?.string
                 servers.append(Self.server(url, name, signed: region == "{region}" ? nil : region))
             }
@@ -76,7 +76,7 @@
             var host = ""
             var rest = Substring(prefix)
             while let start = rest.firstIndex(of: "{"), let end = rest[start...].firstIndex(of: "}") {
-                guard let header = labels[String(rest[rest.index(after: start)..<end])] else { return nil }
+                guard let header = labels[String(rest[start...].dropFirst().prefix { $0 != "}" })] else { return nil }
                 host += "\(rest[..<start]){\(header)}"
                 variables[header] = ["default": ""]
                 rest = rest[rest.index(after: end)...]

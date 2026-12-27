@@ -45,18 +45,13 @@ extension Amazon.Smithy.Shape {
         }
         traits["smithy.api#mixin"] = nil
         self.traits = self.traits.merged(over: traits)
-        var members = base.kind.members
-        var positions: [String: Int] = [:]
-        for (offset, member) in members.enumerated().reversed() { positions[member.name] = offset }
-        for member in kind.members {
-            if let index = positions[member.name] {
-                members[index].target = member.target
-                members[index].traits = member.traits.merged(over: members[index].traits)
-            } else {
-                positions[member.name] = members.count
-                members.append(member)
-            }
+        let stated = kind.members
+        var own = Dictionary(minimumCapacity: stated.count) as [String: Amazon.Smithy.Member]
+        for member in stated { own[member.name] = member }
+        let members = base.kind.members.map { member in
+            guard let own = own.removeValue(forKey: member.name) else { return member }
+            return Amazon.Smithy.Member(member.name, own.target, traits: own.traits.merged(over: member.traits))
         }
-        kind.members = members
+        kind.members = members + stated.filter { own[$0.name] != nil }
     }
 }
