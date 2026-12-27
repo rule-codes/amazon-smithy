@@ -291,7 +291,8 @@
             let text = try OpenAPI.Generator(reading.document, profile: .init(namespace: "Shop")).output().types.map(\.element).joined()
             #expect(text.contains("public static func origin() -> String {"))
             #expect(text.contains(#"public static func shelfOrigin(shelf: String, region: String = "us-east-1") -> String {"#))
-            #expect(text.contains(#""https://\(shelf).shop.\(region).amazonaws.com""#))
+            let pieces = [#""https://""#, "shelf", #"".shop.""#, "region", #"".amazonaws.com""#]
+            #expect(text.contains(pieces.map { "        address += \($0)\n" }.joined()))
         }
 
         @Test
