@@ -30,4 +30,7 @@
             }
         }
     }
+
+    extension Amazon.Smithy.Reading.Error: Swift.Equatable {}
+    extension Amazon.Smithy.Reading.Error: Swift.Hashable {}
 #endif
