@@ -31,7 +31,11 @@ let package = Package(
         .package(url: "https://github.com/rule-codes/product", branch: "main", traits: ["Macro"]),
         .package(url: "https://github.com/rule-codes/amazon-publications", branch: "main"),
         .package(url: "https://github.com/rule-codes/ietf-rfc-8259", branch: "main"),
-        .package(url: "https://github.com/rule-codes/openapi", branch: "main"),
+        .package(
+            url: "https://github.com/rule-codes/openapi",
+            branch: "main",
+            traits: [.trait(name: "Command", condition: .when(traits: ["Command"]))]
+        ),
         .package(url: "https://github.com/rule-codes/version", branch: "main"),
         .package(url: "https://github.com/rule-codes/command", branch: "main"),
         .package(url: "https://github.com/rule-codes/file-system", branch: "main"),
@@ -59,6 +63,7 @@ let package = Package(
                 .target(name: "Amazon Smithy OpenAPI"),
                 .product(name: "Command", package: "command", condition: .when(traits: ["Command"])),
                 .product(name: "File System", package: "file-system", condition: .when(traits: ["Command"])),
+                .product(name: "OpenAPI Interface Command", package: "openapi", condition: .when(traits: ["Command"])),
             ]
         ),
         .testTarget(
@@ -78,6 +83,7 @@ let package = Package(
             name: "Amazon Smithy Command Tests",
             dependencies: [
                 .target(name: "Amazon Smithy Command"),
+                .product(name: "Command", package: "command", condition: .when(traits: ["Command"])),
                 .product(name: "File System", package: "file-system", condition: .when(traits: ["Command"])),
                 .product(name: "File System Test Support", package: "file-system", condition: .when(traits: ["Command"])),
             ]
