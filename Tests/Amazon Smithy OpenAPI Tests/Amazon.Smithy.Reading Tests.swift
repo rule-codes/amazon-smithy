@@ -390,8 +390,8 @@
             let text = try Self.text(reading).text
             #expect(operation?["servers"]?[0]?["url"] == "https://stream-shop.{region}.amazonaws.com")
             #expect(text.contains(#"HTTP.Target.Prefix("stream-")"#))
-            #expect(text.contains("-> HTTP.Stream<Shop.Events, Shop.Failure>"))
-            #expect(text.contains(".CreateHeaders, HTTP.Stream<Shop.Events, Shop.Failure>>") == isBound)
+            #expect(text.contains("-> Async.Sequence.Witness<Shop.Events, Shop.Failure>"))
+            #expect(text.contains(".CreateHeaders, Async.Sequence.Witness<Shop.Events, Shop.Failure>>") == isBound)
             #expect(operation?["responses"]?.object?.map(\.key) == (isBound ? ["200", "2XX"] : ["200"]))
             for member in ["xVersion", "contentType"] { #expect(text.contains("public var \(member): String?") == isBound) }
             let details = name == "restXml" ? "Scan" : "Details"
