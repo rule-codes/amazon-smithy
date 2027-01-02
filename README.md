@@ -1,5 +1,7 @@
 # amazon-smithy
 
+Not affiliated with or endorsed by Amazon.
+
 Use this package when you read Smithy, the language in which Amazon describes its APIs, or when you generate a client of such an API from its model.
 
 Class: standard.
